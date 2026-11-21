@@ -22,7 +22,7 @@ A behavior library is an `.npz` file containing note-level performance trajector
 | Dim | Key | Unit | Description |
 |---|---|---|---|
 | 0 | `pitch` | cents from median | Micro-pitch deviation (vibrato, drift, scoop) |
-| 1 | `energy` | z-score | Loudness envelope shape (attack, decay, sustain) |
+| 1 | `energy` | log-RMS minus note median | Loudness envelope shape (attack, decay, sustain). Natural log, so 1 unit is about 8.7 dB. Files store the unit name `z_score` for historical reasons; the values are not standardized |
 | 2 | `brightness` | log2 residual | Spectral centroid deviation from expected |
 | 3 | `noise` | log10 residual | Spectral flatness deviation from expected |
 
