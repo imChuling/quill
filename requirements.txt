@@ -37,7 +37,7 @@ nnAudio==0.3.4        # CQT front-end dependency of MERT
 # --- Desktop app (FR-12, actually implemented with pywebview instead of PyQt) ---
 pywebview==6.2.1
 
-# --- Web render service (ui/render_service.py, see the "web_demo" section of the README) ---
+# --- HTTP render service (ui/render_service.py) ---
 fastapi==0.141.1
 uvicorn==0.52.4
 

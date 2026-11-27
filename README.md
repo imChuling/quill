@@ -63,8 +63,7 @@ analysis/   capture: f0, harmonics, residual, snapshot, segmentation, articulati
 synth/      numpy/numba engine: oscillator, voice, instrument, noise, render
 runtime/    block engine, gesture interpreter, MIDI input
 neural/     DDSP timbre model and training, behavior retrieval, rendering
-ui/         desktop app (pywebview), render service
-web_demo/   static listening page with prerendered clips
+ui/         desktop app (pywebview), HTTP render service
 eval/       evaluations and the listening-study data
 tools/      extraction, evaluation and reproduction scripts
 tests/      pytest suite

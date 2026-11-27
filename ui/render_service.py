@@ -1,6 +1,6 @@
 """Render service: FastAPI implementation of the take_schema_v1 contract.
 
-Render backend for the web page (web_demo/); can run locally or hosted:
+HTTP render backend; runs locally:
 
   GET  /status                 version/available timbres/behaviour sources
   POST /capture                one recording -> timbre snapshot + behaviour library (two assets)
@@ -14,7 +14,8 @@ POST /render completes synchronously (seconds for a short region) and returns st
 races. NeuralTake's voice cache and the L0 engine cache are shared across requests, and all rendering happens under _render_lock.
 CORS is controlled by the QUILL_ALLOWED_ORIGINS environment variable (default *).
 
-Local trial run: QUILL_WEB_DIR=$PWD/web_demo uvicorn ui.render_service:app --port 8726
+Local run: uvicorn ui.render_service:app --port 8726
+(set QUILL_WEB_DIR to a directory with an index.html to serve a page from the same origin)
 """
 
 from __future__ import annotations
@@ -571,7 +572,7 @@ def take_audio(tid: str):
     return FileResponse(_takes.wav_path(tid), media_type="audio/wav")
 
 
-# ---- Same-origin hosting of the web page (QUILL_WEB_DIR points to web_demo/) ----
+# ---- Optional same-origin hosting of a web page (QUILL_WEB_DIR points to its directory) ----
 # the mount is registered after the routes, so /status and other APIs match first; page and API share an origin -> zero CORS.
 _web = os.environ.get("QUILL_WEB_DIR", "")
 if _web and Path(_web).is_dir():
