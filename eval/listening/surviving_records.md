@@ -1,38 +1,37 @@
-# Surviving listening test records and data retention statement
+# v1 pilot: what survives and why it is not used
 
-## Conclusion
+The paper's listening results come from the v2 study (N=19); see [`README.md`](README.md).
+This file records the earlier v1 pilot and explains why its numbers were replaced.
 
-**Per-participant raw answers from both listening tests were not kept.** The only auditable data are the
-summary counts in the project log at the time. Accordingly, the paper (2026-08 revision) keeps only statistics supported by the surviving summaries:
+## Why v1 was replaced
 
-- Kept: main listening test Q2 11/13 (one-sided binomial p=0.011), Q4 13/13 (p<0.001);
-  ABX pooled 98/107 (one-sided binomial p<1e-5).
-- Removed: the ABX per-trial Bonferroni claim and the per-listener 91.7% Wilcoxon claim,
-  since the per-trial/per-participant data they need does not exist and cannot be audited.
+v1 was run in early August 2026 with a fixed stimulus order for every participant and no
+per-participant randomization. Per-participant answers were not kept, only summary counts,
+so most of its statistics cannot be audited. v2 fixed both problems: each participant got
+an independent random order, and every answer is stored in this directory. v2 replaced the
+v1 numbers in the paper entirely. Some v2 participants also took part in v1, which the
+paper discloses.
 
-## Surviving records and sources
+## What survives from v1
 
-### Main listening test (N=13, collected 2026-08-05)
-
-Source: `docs/ismir_lbd_abstract_draft_2026-08-04.md` (the project log at the time, per-question summary):
+**Main test (N=13).** Summary counts only:
 
 | Question | Result |
 |---|---|
-| Q1 behaviour vs flat | 13/13 chose behaviour |
-| Q2 labelled vs allplain | 11/13 chose labelled |
-| Q3 v2 parametric vs v0 retrieval | 8/13 (tie) |
-| Q4 cross-instrument behaviour perception | 13/13 heard a difference |
-| Q5 naturalness | Quill 3.9/5, MIDI-DDSP 4.5/5 |
+| Q1: retrieved behavior vs no behavior | 13/13 chose retrieved behavior |
+| Q2: labeled vs all plain | 11/13 chose labeled |
+| Q3: parametric model vs retrieval | 8/13 (no clear preference) |
+| Q4: cross-instrument behavior | 13/13 heard a difference |
+| Q5: naturalness | Quill 3.9/5, MIDI-DDSP 4.5/5 |
 
-Participant makeup: 8 of 13 had formal musical training (verbal summary at the time, no per-participant record).
+Eight of the 13 participants had formal musical training (reported verbally at the time).
 
-### ABX (N=18, 6 trials per participant)
+**ABX (N=18, 6 trials each).** 108 answers, 1 `unsure` excluded, 98 of 107 correct
+(91.6%). Per-trial and per-participant answers were not kept.
 
-Source: `docs/changelog.md` (summary): 108 answers in total, 1 unsure excluded,
-98/107 correct (91.6%). Per-trial and per-participant details were not kept.
+## Lesson
 
-## Lessons and follow-up
-
-- The `analyze_listening.py` + CSV schema in this directory are prepared for **future reruns**:
-  form collection, per-participant export, per-participant randomisation, a preregistered unsure rule.
-- If an N≥30 rerun takes place, its results will replace the old numbers above entirely.
+The v1 summaries pointed the same way as v2, but without per-participant data they could
+not support per-trial or per-listener claims. The v2 study keeps every answer,
+randomizes per participant and fixed its analysis plan before collecting data.
+`analyze_listening.py` holds the v1 data format for reference.

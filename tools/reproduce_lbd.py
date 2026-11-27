@@ -68,11 +68,7 @@ def _sha256(path):
 
 
 # Files derived from URMP are not in the public release (see README, Checkpoints).
-NOT_RELEASED = {
-    "ddsp_urmp_vn_12k.pt", "ddsp_urmp_tpt_12k.pt",
-    "urmp_vn_trajectories.npz", "urmp_tpt_trajectories.npz",
-    "behavior_distilled.pt", "vibrato_model.pt",
-}
+NOT_RELEASED = set(CHECKPOINT_HASHES)  # no checkpoint is published; see checkpoints/MODEL_CARDS.md
 
 
 def verify_checkpoints():
@@ -83,7 +79,7 @@ def verify_checkpoints():
     for name, expected in CHECKPOINT_HASHES.items():
         p = ckpt / name
         if not p.exists():
-            note = "not in the public release" if name in NOT_RELEASED else "missing"
+            note = "not published" if name in NOT_RELEASED else "missing"
             print(f"  --    {name}  ({note})")
             missing.append(name)
             continue
@@ -160,14 +156,14 @@ def main():
         if ok and missing:
             print(f"\nPASS: hashes and stored results check out; {len(missing)} of "
                   f"{len(CHECKPOINT_HASHES)} checkpoints not present.")
-            print("      The full reproduction needs them; the URMP-derived ones must be "
-                  "rebuilt locally (see README, Checkpoints).")
+            print("      The full reproduction needs them, rebuilt locally "
+                  "(see README, Checkpoints).")
             return 0
     else:
         _, missing = verify_checkpoints()
         if missing:
             print(f"\nCannot run the full reproduction: {len(missing)} checkpoints missing "
-                  f"({', '.join(missing)}). Rebuild the URMP-derived files first; see README.")
+                  f"({', '.join(missing)}). Rebuild them first; see README, Checkpoints.")
             return 1
         print("Re-running full evaluation (this takes several minutes)...")
         from tools.eval_quill import main as run_eval

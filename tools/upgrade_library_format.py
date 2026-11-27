@@ -22,11 +22,11 @@ SPECS = {
     },
     "guitarset_trajectories.npz": {
         "source": "GuitarSet acoustic guitar (Xi et al., ISMIR 2018)",
-        "license": "Derived trajectories (no audio); source CC BY-NC 4.0",
+        "license": "Derived trajectories (no audio); source CC BY 4.0",
     },
     "glass_style.npz": {
-        "source": "Self-recorded wine glass (twelve takes, three glasses + one fishbowl)",
-        "license": "MIT",
+        "source": "decent|SAMPLES Wine Glasses (twelve takes, three glasses + one fishbowl)",
+        "license": "Derived trajectories (no audio); not published, see checkpoints/MODEL_CARDS.md",
     },
 }
 

@@ -1,95 +1,140 @@
 # Model Cards
 
-## DDSP Timbre Models
+This file describes every checkpoint and behavior library used in the ISMIR 2026 LBD
+paper, so that the paper's numbers can be traced. None of them is published.
 
-All DDSP models: ~500K params, harmonic-plus-noise decoder, GRU backbone, 16 kHz @ 250 fps.
-Training loss: multi-scale spectral (MSS).
+| File | Why it is not published |
+|---|---|
+| `ddsp_urmp_vn_12k.pt`, `ddsp_urmp_tpt_12k.pt` | derived from URMP (see the distribution policy below) |
+| `urmp_vn_trajectories.npz`, `urmp_tpt_trajectories.npz` | derived from URMP |
+| `behavior_distilled.pt`, `vibrato_model.pt` | trained on URMP-derived data |
+| `ddsp_glass.pt`, `glass_style.npz` | derived from the decent\|SAMPLES Wine Glasses library, whose license does not clearly allow training on it or sharing the result |
+| `ddsp_guitarset.pt`, `guitarset_trajectories.npz` | derived from GuitarSet (CC BY 4.0); held back because the guitar model does not sound good enough |
+
+## DDSP timbre models
+
+All four share one architecture: a harmonic-plus-noise synthesizer driven by an MLP and GRU
+decoder that reads f0 and loudness and outputs 60 harmonic and 65 noise-band amplitudes.
+494,718 parameters, 16 kHz audio, 250 control frames per second, trained with a multi-scale
+spectral loss.
 
 ### ddsp_urmp_vn_12k.pt
 
 - **Source**: URMP violin, single instrument
-- **Training data**: ~45 s mono 16 kHz (URMP dataset; license not formally stated, requires registration and citation)
+- **Training data**: about 45 s of mono 16 kHz audio
 - **Steps**: 12,000
-- **License**: Model weights CC BY-NC 4.0; training data license pending clarification with URMP authors
+- **License**: weights CC BY-NC 4.0; URMP has no stated license and requires registration and citation
+- **Published**: no
 - **SHA-256**: `d63c58185c753f096033c3d941725acbdebd1822455297b69c2fb7516dfd9f3d`
 
 ### ddsp_urmp_tpt_12k.pt
 
 - **Source**: URMP trumpet, single instrument
-- **Training data**: ~40 s mono 16 kHz (URMP dataset; license not formally stated, requires registration and citation)
+- **Training data**: about 40 s of mono 16 kHz audio
 - **Steps**: 12,000
-- **License**: Model weights CC BY-NC 4.0; training data license pending clarification with URMP authors
+- **License**: weights CC BY-NC 4.0; URMP has no stated license and requires registration and citation
+- **Published**: no
 - **SHA-256**: `ed653891fc0ed21151ef12f4495d2b9b01ef8239be08af2d667b42e3e853b831`
 
 ### ddsp_glass.pt
 
-- **Source**: Wine glass, self-recorded (twelve takes across three glasses + one fishbowl)
-- **Training data**: ~82 s mono 16 kHz (self-recorded, CC BY-NC 4.0)
+- **Source**: decent|SAMPLES Wine Glasses, a free sample library: twelve rubbed takes across three glasses, plus one fishbowl
+- **Training data**: about 82 s of mono 16 kHz audio
 - **Steps**: 12,000
-- **License**: CC BY-NC 4.0
+- **Published**: no; the sample library's license does not clearly allow training on it or sharing the result
 - **SHA-256**: `b718be519aee9e87271ad7ebbe8810b76179f55a8555d6189c02b88cc396151f`
 
 ### ddsp_guitarset.pt
 
 - **Source**: GuitarSet acoustic guitar, single instrument
-- **Training data**: ~60 s mono 16 kHz (GuitarSet, CC BY-NC 4.0)
+- **Training data**: about 60 s of mono 16 kHz audio
 - **Steps**: 12,000
-- **License**: Model weights CC BY-NC 4.0; training data CC BY-NC 4.0
+- **License**: GuitarSet is CC BY 4.0
+- **Published**: no; the model does not sound good enough to release
 - **SHA-256**: `bdc153946fec299a07943950fa0e014c5663e481e0c8d2e5fedac6f0c5fb012e`
 
-## Behavior Distillation Model
+## Behavior distillation model
 
 ### behavior_distilled.pt
 
-- **Architecture**: ResidualBehaviorNet (MLP hidden=256, ~200K params)
-- **Teacher**: MIDI-DDSP expression + synthesis generators
-- **Training data**: 7,582 note-level trajectory pairs from MIDI-DDSP teacher exports (URMP violin, trumpet, GuitarSet guitar)
-- **Best epoch**: 21 (seed 42)
-- **License**: Model weights CC BY-NC 4.0; teacher model Apache 2.0 (MIDI-DDSP)
+An optional student that refines a retrieved trajectory. It predicts a correction to the
+retrieved 4×48 trajectory, learned from MIDI-DDSP renders.
+
+- **Architecture**: residual MLP, 201 → 256 → 256 → 192 (a 9-D note condition plus the
+  flattened retrieved trajectory in, a 4×48 correction out), 166,848 parameters
+- **Teacher**: MIDI-DDSP violin model (expression and synthesis generators)
+- **Training data**: 1,916 note-level trajectory pairs from 24 GuitarSet solo MIDI files
+  rendered by the teacher. Split by source file, 19 for training and 5 for validation. The
+  URMP violin library is used only as the retrieval prototype, not as teacher data.
+- **Result**: on held-out files, trajectory error against the teacher is 1.74 ± 0.13 times
+  lower than retrieval alone, over five seeds. There is no listening evaluation.
+- **License**: weights CC BY-NC 4.0; MIDI-DDSP is Apache 2.0
+- **Published**: no
 - **SHA-256**: `238df55dadd812f4cea34dfefb9000d64d8eeaeba9855e79cabaf4cea8be1a8c`
 
-## Vibrato Model
+## Vibrato model
 
 ### vibrato_model.pt
 
-- **Architecture**: MLP regressor 12 → 64 → 32 → 8 (outputs: rate, depth, onset_ratio, envelope[5])
-- **Training data**: Vibrato-labeled notes from URMP violin, URMP cello, and GuitarSet guitar trajectories (plain notes included with depth=0 target)
+An optional model that synthesizes vibrato from parameters instead of using the retrieved
+pitch curve. The app uses retrieval by default.
+
+- **Architecture**: MLP 12 → 64 → 32 → 8. Input: pitch, duration, gaps, phrase flags,
+  articulation and instrument. Output: rate, depth, onset and a 5-point depth envelope.
+- **Training data**: vibrato-labeled notes from URMP violin, URMP cello and GuitarSet guitar
+  libraries; plain notes are included with a target depth of zero
 - **Steps**: 2,000
+- **Validation note**: the original validation used a random split by note. URMP reuses
+  some solo recordings in several ensemble pieces, so copies of a validation note could
+  appear in training. A later check that removed duplicate recordings and held out whole
+  pieces found no clear gain over the per-instrument median for vibrato depth or rate. In
+  practice the model switches vibrato on and off by label and supplies a typical vibrato.
 - **License**: CC BY-NC 4.0
+- **Published**: no
 - **SHA-256**: `79b6f544502e8b8d893ae9d18ba5211cf5d866c04ce4b64934ad918304635405`
 
-## Behavior Libraries (npz)
+## Behavior libraries (npz)
 
-**Distribution policy (decided 2026-10-27).** The two URMP-derived libraries (`urmp_vn_trajectories.npz`, `urmp_tpt_trajectories.npz`) are **not redistributed**: URMP ships no standard license and requires every user to register and cite the dataset, and its terms do not address derived data. These files stay in this repository only to reproduce the ISMIR LBD 2026 numbers and are excluded from Zenodo / GitHub Release packages. To rebuild them, register for URMP, download the separated stems with their `Notes_*.txt` annotations, and run `tools/extract_trajectories_urmp.py --inst vn|tpt --urmp <URMP root> -o <out.npz>`. This is the script that built the shipped files; `tests/test_urmp_extraction_rules.py` checks that its rules reproduce 100% of the stored labels and context features. `glass_style.npz` (self-recorded, CC BY-NC 4.0) is the library we publish. See `docs/behavior_library_format.md` for the file format.
+The file format is described in
+[`docs/behavior_library_format.md`](../docs/behavior_library_format.md).
+
+**Distribution policy (decided 2026-10-27).** URMP ships no standard license, requires every user to
+register and cite it, and says nothing about derived data. The two URMP-derived libraries
+and the models trained on them are therefore not included in this repository or its
+releases. To rebuild the libraries, register for URMP, download the separated stems with
+their `Notes_*.txt` annotations, and run
+`tools/extract_trajectories_urmp.py --inst vn|tpt --urmp <URMP root> -o <out.npz>`. This is
+the script that built the paper's files; `tests/test_urmp_extraction_rules.py` checks that its
+rules reproduce every stored label and context feature.
 
 ### urmp_vn_trajectories.npz
 
-- **Source**: URMP violin performance trajectories
-- **Distribution**: not redistributed (repo-internal, paper reproduction only); see policy above
-- **Format**: Note-level 250 fps pitch/energy/brightness/noise trajectories + articulation labels
-- **License**: Derived trajectories (no audio); URMP source license not formally stated (requires registration and citation)
+- **Source**: URMP violin performances
+- **Contents**: note-level pitch, energy, brightness and noise trajectories with articulation labels
+- **License**: derived trajectories, no audio; URMP has no stated license
+- **Published**: no
 - **SHA-256**: `0f081f432874392fe8e3ca8e4558fd2be0eb6fb916e9bd04654e031a43a157fe`
-- **SHA-256 (pre-format-v1.0 file, LBD submission)**: `fe77bfaed5a0f6c9fb7794df44a412828c17d303347b42fce3b3b9a5790dc25c`
+- **SHA-256 (file before format v1.0, as used at LBD submission)**: `fe77bfaed5a0f6c9fb7794df44a412828c17d303347b42fce3b3b9a5790dc25c`
 
 ### urmp_tpt_trajectories.npz
 
-- **Source**: URMP trumpet performance trajectories
-- **Distribution**: not redistributed (repo-internal, paper reproduction only); see policy above
-- **License**: Derived trajectories (no audio); URMP source license not formally stated (requires registration and citation)
+- **Source**: URMP trumpet performances
+- **License**: derived trajectories, no audio; URMP has no stated license
+- **Published**: no
 - **SHA-256**: `d80a59f5ee0c01e1394d52a5f31549d358531cc9c4b6f20a66e2d74cbc6a042c`
-- **SHA-256 (pre-format-v1.0 file, LBD submission)**: `fe76134694393f5e764a4dd671f78dd3cd025dea4e212d0acbdeb903e36f7ff2`
+- **SHA-256 (file before format v1.0, as used at LBD submission)**: `fe76134694393f5e764a4dd671f78dd3cd025dea4e212d0acbdeb903e36f7ff2`
 
 ### guitarset_trajectories.npz
 
-- **Source**: GuitarSet acoustic guitar performance trajectories
-- **License**: Derived trajectories (no audio); source CC BY-NC 4.0
+- **Source**: GuitarSet acoustic guitar performances
+- **License**: derived trajectories, no audio; GuitarSet is CC BY 4.0
+- **Published**: no; held back with the guitar model
 - **SHA-256**: `ac41f33d253d86bbbf6406f30cb186203b0f59bd5bb52a67631444a24283275b`
-- **SHA-256 (pre-format-v1.0 file, LBD submission)**: `7c04c47fa559c7701f0f7934b7a0a61c8029807bf105f75c226f8d299ad854c2`
+- **SHA-256 (file before format v1.0, as used at LBD submission)**: `7c04c47fa559c7701f0f7934b7a0a61c8029807bf105f75c226f8d299ad854c2`
 
 ### glass_style.npz
 
-- **Source**: Self-recorded wine glass performance
-- **Distribution**: published (Zenodo / GitHub Release, see README "Behavior libraries")
-- **License**: CC BY-NC 4.0
+- **Source**: decent|SAMPLES Wine Glasses, 24 notes
+- **Published**: no; see `ddsp_glass.pt`
 - **SHA-256**: `198675c22031590bf2115e2324bc8bd49b4901a579ffa9505f687003be9f1bcf`
-- **SHA-256 (pre-format-v1.0 file, LBD submission)**: `d92eefbdaa704f4577a4b2ec584aa905d0830d773b6250cd38b90f6c127c2077`
+- **SHA-256 (file before format v1.0, as used at LBD submission)**: `d92eefbdaa704f4577a4b2ec584aa905d0830d773b6250cd38b90f6c127c2077`

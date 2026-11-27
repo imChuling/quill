@@ -1,6 +1,6 @@
 # Quill Behavior Library Format (v1.0)
 
-A behavior library is an `.npz` file containing note-level performance trajectories extracted from real recordings. Each note is represented as four 48-frame trajectories (pitch, energy, brightness, noise) plus a 6-dimensional context feature vector used for retrieval.
+A behavior library is an `.npz` file that records how each note in a set of recordings was played. Each note is stored as four 48-frame trajectories (pitch, energy, brightness, noise), a 6-dimensional context vector used to find it again, and an optional articulation label. A renderer looks up a similar note for each note of a new score and uses its trajectories as control signals.
 
 ## File structure
 
@@ -44,13 +44,17 @@ Retrieval uses Euclidean distance on the feature vector. When `art` is present (
 
 ## Articulation labels
 
-| Label | Value | Detection criteria |
-|---|---|---|
-| plain | 0 | No significant pitch modulation in 3–9 Hz band |
-| vibrato | 1 | 3–9 Hz pitch modulation energy > threshold AND rate in 3.5–9.5 Hz |
-| slide | 2 | Net pitch drift > 60 cents (portamento / glissando) |
+Labels are assigned by rules on each note's 48-point pitch curve (cents), checked in this order:
 
-Labels are assigned by automatic analysis (pYIN pitch extraction + FFT vibrato detection). They are not human-verified.
+| Condition | Label |
+|---|---|
+| pitch confidence below 0.5, or pitch range under 30 cents | plain (0) |
+| net change from the first to the last 4 points above 60 cents and above 60% of the range | slide (2) |
+| four or more changes of direction | vibrato (1) |
+| range of 80 cents or more | slide (2) |
+| otherwise | plain (0) |
+
+The same rules are used for every library (`tools/extract_style.py`, `tools/extract_trajectories_urmp.py`). They are not human-verified. The 30-cent range threshold suits bowed vibrato; mild vibrato can be labeled plain.
 
 ## Per-note metadata (JSON)
 
@@ -58,7 +62,7 @@ Each entry in the `meta` JSON array contains:
 
 | Field | Type | Description |
 |---|---|---|
-| `track` or `track_id` | str | Source recording identifier |
+| `track`, `track_id` or `src` | str | Source recording identifier (the key name differs between libraries) |
 | `note_idx` | int | Note index within the track |
 | `midi` | float | Detected MIDI pitch |
 | `dur` | float | Duration in seconds |
@@ -69,20 +73,20 @@ Each entry in the `meta` JSON array contains:
 ```python
 import numpy as np
 
-lib = np.load("checkpoints/urmp_vn_trajectories.npz", allow_pickle=True)
+lib = np.load("my_library.npz", allow_pickle=True)  # a library you have built
 assert str(lib["format_version"]) == "1.0"
 
 trajs = lib["trajectories"]   # (N, 4, 48)
 feats = lib["features"]       # (N, 7)
 fps = int(lib["fps"])          # 250
 
-# Get the pitch trajectory of note 42
-pitch_cents = trajs[42, 0, :]  # 48 frames, cents from median
+# Get the pitch trajectory of note 5
+pitch_cents = trajs[5, 0, :]  # 48 frames, cents from median
 
 # Stretch to actual note duration
 import json
 meta = json.loads(str(lib["meta"]))
-dur = meta[42]["dur"]
+dur = meta[5]["dur"]
 n_frames = int(dur * fps)
 pitch_stretched = np.interp(
     np.linspace(0, 1, n_frames),
@@ -93,12 +97,11 @@ pitch_stretched = np.interp(
 
 ## Distribution of the bundled libraries
 
-Only `glass_style.npz` (self-recorded, MIT) is published. `urmp_vn_trajectories.npz` and
-`urmp_tpt_trajectories.npz` are derived from URMP, which has no standard license and
-requires registration and citation; they stay repository-internal for paper reproduction
-and are not part of any release. See `checkpoints/MODEL_CARDS.md` for the policy and
-`tools/extract_trajectories_urmp.py` to rebuild them from a registered URMP download.
+None of the libraries used in the paper is published. `checkpoints/MODEL_CARDS.md` gives
+the reason for each. To build your own, use `tools/extract_style.py` on your recordings,
+`tools/extract_guitarset_trajectories.py` for GuitarSet, or
+`tools/extract_trajectories_urmp.py` for a registered URMP download.
 
 ## Playback
 
-See `tools/behavior_player.py` for a minimal player that takes a score (MIDI pitch, duration, articulation) and a library, retrieves matching trajectories by nearest-neighbor lookup, and outputs 250 fps control signals (f0 in Hz, loudness in z-score).
+See `tools/behavior_player.py` for a minimal player that takes a score (MIDI pitch, duration, articulation) and a library, retrieves matching trajectories by nearest-neighbor lookup, and outputs 250 fps control signals: f0 in Hz and a standardized log-loudness curve.

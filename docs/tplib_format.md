@@ -1,8 +1,13 @@
-# `.tplib`: articulation library format specification v1
+# `.tplib`: articulation library format, version 1
 
-> Quill's open exchange format. **An articulation library is a set of retargetable control curves, not audio slices.** This is the
-> fundamental difference from a sampler: a slide is stored as a normalised curve that can be retargeted to any interval/duration, and a strum is stored as
-> string-order offsets that can be applied to any chord. Libraries can be shared, exchanged and stacked by the community (GTM: community seeding).
+A `.tplib` file stores the articulations of the spectral (L0) instrument: how its notes
+start, slide, join and strum. It is separate from the note-level behavior library
+(`behavior_library_format.md`), which feeds the retrieval renderer.
+
+An articulation library holds **control curves that can be retargeted, not audio slices**.
+That is the difference from a sampler. A slide is stored as a normalized curve that can be
+stretched to any interval and duration, and a strum is stored as per-string time offsets
+that can be applied to any chord. Libraries can be shared and combined.
 
 ## Container
 
@@ -11,15 +16,15 @@
 manifest.json   # structure + scalars + strings (human-readable)
 arrays.npz      # all float32 arrays (numpy compressed)
 ```
-The manifest references array keys in `arrays.npz` with `"key"` strings, which separates structure from data and makes read/write round trips lossless.
+The manifest refers to arrays in `arrays.npz` by `"key"` strings. Keeping structure and data apart makes a read followed by a write lossless.
 
-## Data contract (Part B)
+## Contents
 
 ```python
 ArticulationLibrary = {
   "pluck":  [ {"rms_bucket": 0|1|2, "grain": float32[2646]} ],     # 60ms@44.1k transient residual, three velocity buckets
   "slide":  [ {"interval_st": float, "dur_s": float,
-               "curve_ctrl": float32[8]} ],                        # normalised spline g(τ)∈[0,1] (normalised by interval × duration)
+               "curve_ctrl": float32[8]} ],                        # normalized spline g(τ)∈[0,1] (normalized by interval and duration)
   "legato": [ {"amp_curve": float32[25], "tilt_curve": float32[25]} ],  # ±50ms@250Hz transition curves
   "strum":  [ {"offsets_ms": float32[N], "direction": "up"|"down"} ],   # string-order offset vector + direction
   "sustain": TimbreSnapshot,                                       # timbre snapshot reference (embedded, self-contained)
@@ -29,13 +34,14 @@ ArticulationLibrary = {
 ```
 
 ### Field semantics
-- **pluck.grain**: residual grain of the pluck transient, played back granularly (Roads 2001); `rms_bucket` selects the bucket by velocity.
-- **slide.curve_ctrl**: the **normalised shape** g(τ)∈[0,1] of a slide, τ = time fraction. The synthesis side retargets it with
-  `f0 = f0_start · 2^(g(t/T)·interval/12)` to **any** start/end pitch and duration (velocity -> slide speed).
-- **legato.amp_curve / tilt_curve**: amplitude and brightness transitions within ±50ms of a legato join (250Hz, 25 points).
-- **strum.offsets_ms**: onset offset of each string relative to the first string (milliseconds); `direction` is an up/down strum. Applies to any chord.
-- **sustain**: the timbre side (`TimbreSnapshot`: f0_ref + H_env[60,T] + N_env[40,T] + attack_res[2646]
-  + partial_freqs|None + vibrato|None). **Decoupled from articulation** -> can be cross-recombined with the articulations of any other library (FR-9).
+- **pluck.grain**: the residual of a pluck transient, played back as a grain (Roads 2001). `rms_bucket` picks one of three grains by velocity.
+- **slide.curve_ctrl**: the normalized shape g(τ) ∈ [0, 1] of a slide, where τ is the fraction of its duration. The synthesizer
+  retargets it to any start pitch, interval and duration with `f0 = f0_start · 2^(g(t/T) · interval / 12)`. Velocity sets the slide speed.
+- **legato.amp_curve / tilt_curve**: amplitude and brightness over the ±50 ms around a legato join (250 Hz, 25 points).
+- **strum.offsets_ms**: the onset of each string relative to the first, in milliseconds. `direction` is up or down. Applies to any chord.
+- **sustain**: the timbre (`TimbreSnapshot`: f0_ref, H_env[60, T], N_env[40, T], attack_res[2646], and optional partial
+  frequencies and vibrato). It is independent of the articulations, so a timbre from one library can be combined with the
+  articulations of another.
 
 ## Reading and writing
 ```python
@@ -45,10 +51,10 @@ lib = build_library(labeled_events, y, sr, sustain_snapshot=snap)
 save_tplib("guitar.tplib", lib)  # lossless round trip
 lib2 = load_tplib("guitar.tplib")
 ```
-The loader is **tolerant**: new fields get defaults and unknown keys are ignored (forward/backward compatible). `format_version` marks the version.
+The loader fills missing fields with defaults and ignores unknown keys, so older and newer files both load. `format_version` records the version.
 
-## Compatibility conventions
-- Arrays are always `float32`; scalars/strings go into manifest.json (UTF-8).
-- Time units: seconds (dur_s) / milliseconds (offsets_ms); intervals: semitones (interval_st).
-- Default sample rate 44100; the meta inside sustain carries its own sr.
-- Cross recombination only requires sustain and the articulations to be individually valid; timbre and articulation **may come from different `.tplib` files**.
+## Conventions
+- Arrays are always `float32`. Scalars and strings go in `manifest.json` (UTF-8).
+- Times are in seconds (`dur_s`) or milliseconds (`offsets_ms`). Intervals are in semitones (`interval_st`).
+- The default sample rate is 44,100 Hz. The `sustain` snapshot carries its own sample rate.
+- The timbre and the articulations may come from different `.tplib` files, as long as each is valid on its own.
