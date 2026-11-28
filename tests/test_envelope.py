@@ -1,7 +1,7 @@
 """True Envelope (analysis/envelope.py) regression tests.
 
-Note: measured True Envelope is **not better** than direct harmonic amplitude interpolation (see the negative result in docs/design_notes.md),
-so it is not used in the synthesis path; this only verifies that the implementation itself is correct: the envelope covers the spectrum, passes through formants, valleys are below peaks.
+Measured True Envelope does no better than direct harmonic amplitude interpolation,
+so the synthesis path does not use it. These tests only check the implementation: the envelope covers the spectrum, passes through formants, valleys are below peaks.
 """
 
 import numpy as np

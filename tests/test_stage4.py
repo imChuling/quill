@@ -1,4 +1,4 @@
-"""Stage 4 unit tests: FR-1 truncation / events.json / ghost-octave filtering / recall / features."""
+"""Unit tests for import truncation / events.json / ghost-octave filtering / recall / features."""
 
 from pathlib import Path
 
@@ -20,7 +20,7 @@ SR = 44100
 
 
 # --------------------------------------------------------------------------- #
-# FR-1: 60s truncation on import
+# 60s truncation on import
 # --------------------------------------------------------------------------- #
 def test_fr1_load_length_cap(tmp_path):
     from analysis.io import load
@@ -132,7 +132,7 @@ def test_recall_on_rendered_phrase():
 
     snap_path = Path(__file__).resolve().parents[1] / "assets" / "snapshots" / "guitar.npz"
     if not snap_path.exists():
-        pytest.skip("needs assets/snapshots/guitar.npz (run the stage2 acceptance first)")
+        pytest.skip("needs a guitar TimbreSnapshot at assets/snapshots/guitar.npz")
     inst = build_instrument(load_snapshot(snap_path), noise_level=0.0)
     eng = Engine(inst, eval_mode=True)
     notes = [(0.2, 60), (0.7, 62), (1.2, 64), (1.7, 65), (2.2, 67), (2.7, 69)]

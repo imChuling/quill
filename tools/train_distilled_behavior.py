@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Train Plan D: retrieval prototype + MIDI-DDSP-taught residual."""
+"""Train behavior distillation: a retrieval prototype plus a residual taught by MIDI-DDSP."""
 
 from __future__ import annotations
 

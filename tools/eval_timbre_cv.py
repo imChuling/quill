@@ -1,13 +1,19 @@
-"""Timbre fidelity cross-validation: 4-fold leave-one-take-out + leave-one-glass-out.
+"""Glass timbre fidelity cross-validation: leave-one-take-out and leave-one-glass-out.
 
-- LOTO: three glasses with several takes (Amaltheus/Auburn/C#6-073, 4 takes each); fold k holds out
-  take k of each glass (k=1..4), trains 6k steps, tests reconstruction on the held-out take -> n=12,
-  take-level generalisation (the glass's other takes are in the training set).
-- LOGO: hold out a whole glass (training sees only the other glasses + Fishbowl), test reconstruction of an unseen glass/unseen pitch
-  -> instrument-level generalisation baseline, answering the objection that "the test audio comes from the same glass seen in training".
-- Mismatched reference: violin/trumpet pretrained models reconstruct the same material.
+Trains glass DDSP models on the clips in assets/glass/timbre_train/ and
+measures reconstruction (multi-scale spectral loss and MFCC distance) on
+held-out audio.
+- LOTO: three glasses have 4 takes each (Amaltheus, Auburn, C#6-073). Fold k
+  holds out take k of each glass (k = 1 to 4), trains 6k steps and tests on
+  the held-out takes, giving n = 12. This is take-level generalisation, since
+  the other takes of the same glass are in the training set.
+- LOGO: hold out a whole glass and train on the other glasses plus Fishbowl.
+  Tests an unseen glass at an unseen pitch. This instrument-level baseline
+  addresses the concern that test audio comes from a glass seen in training.
+- Mismatched reference: pretrained violin and trumpet models reconstruct the
+  same material.
 
-Run: conda run -n mt python tools/eval_timbre_cv.py
+Run: python tools/eval_timbre_cv.py
 Outputs: checkpoints/eval/timbre_fidelity_cv.json
 """
 
@@ -69,8 +75,8 @@ def main():
     from neural.ddsp import extract_features
     from neural.train_ddsp import _trim_silence, build_dataset, train
 
-    # mismatched reference models: the trumpet checkpoint was deleted in a code cleanup; the complete
-    # two-reference results cited in the paper are archived in checkpoints/eval/timbre_fidelity_cv.json (tracked in git)
+    # mismatched reference models: a missing checkpoint is skipped. The full two-reference results
+    # cited in the paper are stored in checkpoints/eval/timbre_fidelity_cv.json (tracked in git).
     foreign = {}
     for fname, ck in [("violin", "ddsp_urmp_vn_12k.pt"), ("trumpet", "ddsp_urmp_tpt_12k.pt")]:
         if (CKPT / ck).exists():

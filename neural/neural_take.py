@@ -1,18 +1,18 @@
-"""Neural render take: piano-roll notes (absolute time) -> behaviour retrieval + DDSP -> full audio.
+"""Neural render take: piano-roll notes (absolute time) -> behavior retrieval + DDSP -> full audio.
 
 Adapter layer between the app and the neural pipeline:
   - piano-roll notes [{midi,start,len,vel,art}] -> split into phrases at gaps
   - each phrase becomes a sequential score [{midi,dur,art}] for control_from_behavior
   - render phrase by phrase, then place back on the timeline at the absolute start
 
-Instrument registry INSTRUMENTS: each instrument = trajectory library + DDSP checkpoint + envelope/slide strategy.
+Instrument registry INSTRUMENTS: each instrument = trajectory library + DDSP checkpoint + envelope strategy.
   violin   URMP violin, 7-dim features (with articulation labels, conditioned retrieval), sustain envelope
   trumpet  URMP trumpet, sustain envelope
-  guitar   GuitarSet, 6-dim features (no articulation labels, plain nearest neighbour), pluck envelope
-  glass    rubbed-glass: DDSP trained on an 82 s recording, trajectory library = 24-note style library
-The desktop and web versions (ui/render_service.py) share this table, so both have the same set of timbres.
+  guitar   GuitarSet, 6-dim features (no articulation labels, plain nearest neighbor), pluck envelope
+  glass    rubbed glass: DDSP trained on an 82 s recording, 24-note style library
+The desktop app and the web render service (ui/render_service.py) share this table, so both offer the same timbres.
 
-Articulation mapping (upstream just fills in the art string):
+Articulation mapping (callers set the art string):
   "vibrato" -> 1   "slide" -> 2   everything else ("pluck"/"legato"/missing) -> 0 plain
 """
 
@@ -27,9 +27,9 @@ CKPT_DIR = QUILL_DIR / "checkpoints"
 USER_STYLES_DIR = QUILL_DIR / "assets" / "user_styles"
 
 ART_MAP = {"vibrato": 1, "slide": 2}
-PHRASE_GAP = 0.08  # a note gap above 80 ms is a phrase boundary (within it counts as legato)
-EDGE_FADE_S = 0.005  # fade in/out at phrase edges, prevents splice clicks
-SLIDE_RANGE_CAP = 400.0  # slide trajectories whose pitch exceeds this many cents are outliers (octave-jump fix)
+PHRASE_GAP = 0.08  # a gap above 80 ms starts a new phrase (shorter gaps count as legato)
+EDGE_FADE_S = 0.005  # fade in/out at phrase edges to prevent splice clicks
+SLIDE_RANGE_CAP = 400.0  # slide trajectories with a pitch range above this many cents are outliers (octave jumps)
 
 INSTRUMENTS = {
     "violin": {
@@ -54,22 +54,30 @@ INSTRUMENTS = {
     },
 }
 
-# behaviour-only sources (trajectory library, no DDSP timbre): usable as behavior, not as instrument.
+# behavior-only sources (trajectory library, no DDSP timbre): usable as behavior, not as instrument.
 BEHAVIOR_ONLY: dict = {}
 
-# the instrument one-hot slot of the vibrato model follows the training order in tools/train_vibrato.py
-# (violin=0, cello=1, guitar=2), unrelated to the dict order of INSTRUMENTS. Untrained timbres fall into
-# the violin slot (also a sustained instrument).
+# The vibrato model's instrument one-hot follows the training order in tools/train_vibrato.py
+# (violin=0, cello=1, guitar=2), not the order of INSTRUMENTS. Other timbres use the violin slot
+# (also a sustained instrument).
 VIBRATO_INST_IDX = {"violin": 0, "guitar": 2}
 
 
-# default performance parameters for the UI layer (desktop piano roll / web). They are not render() defaults so that eval scripts
-# keep the λ=0 / timing=0 baseline.
-UI_RENDER_DEFAULTS = {"timing": 0.5, "continuity": 1.0, "contiguity": 1.0, "motion": 1.0}
+# Default performance parameters for the UI (desktop piano roll and web). They are not render() defaults so that eval
+# scripts keep the λ=0 / timing=0 baseline. The same holds for grid_lock and preserve_vibrato_rate: off in eval
+# (paper behavior), on in the UI.
+UI_RENDER_DEFAULTS = {
+    "timing": 0.5,
+    "continuity": 1.0,
+    "contiguity": 1.0,
+    "motion": 1.0,
+    "grid_lock": 1.0,
+    "preserve_vibrato_rate": 1.0,
+}
 
 
 def available_instruments():
-    """Timbre names whose checkpoint and trajectory library are both present locally (shared by the UI list and the server /status)."""
+    """Timbre names whose checkpoint and trajectory library are both present (used by the UI list and the server's /status)."""
     return [k for k, s in INSTRUMENTS.items() if s["ckpt"].exists() and s["traj"].exists()]
 
 
@@ -95,32 +103,32 @@ def user_ddsp_instruments():
 
 
 def _user_ddsp_spec(name):
-    """_Voice spec for a baked timbre: its own .pt; trajectory library = user_styles library of the same name if present, otherwise the base's."""
+    """_Voice spec for a baked timbre: its own .pt, plus the user_styles library of the same name if present, else the base's library."""
     import json
 
     meta = json.loads((USER_DDSP_DIR / f"{name}.json").read_text())
     base = INSTRUMENTS.get(meta.get("base", "violin"), INSTRUMENTS["violin"])
-    own = USER_STYLES_DIR / f"{name}.npz"  # saving a timbre and baking use the same naming rule (bridge._safe_name)
+    own = USER_STYLES_DIR / f"{name}.npz"  # saved timbres and bakes share one naming rule (bridge._safe_name)
     return {
         "ckpt": USER_DDSP_DIR / f"{name}.pt",
         "traj": own if own.exists() else base["traj"],
         "envelope": meta.get("envelope", base["envelope"]),
     }
 
-# learned behaviour sources still only provide behavior; the timbre still comes from the instrument's Quill DDSP decoder.
-# Files are generated by tools/train_distilled_behavior.py; when missing they do not appear in the UI list.
+# Learned behavior sources provide behavior only; the timbre still comes from the instrument's DDSP decoder.
+# tools/train_distilled_behavior.py writes these files; missing ones are left out of the UI list.
 DISTILLED_BEHAVIORS = {
     "mididdsp_distilled": CKPT_DIR / "behavior_distilled.pt",
 }
 
 
 class ConditionedNN:
-    """Articulation-conditioned nearest neighbour.
+    """Articulation-conditioned nearest neighbor.
 
-    With 7-dim features (last dim=art) retrieval is conditioned; with 6-dim features (library without articulation labels) it degrades to a plain nearest neighbour
-    (use_art=False). timing table (N,2): [articulation ratio, agogic ratio] per entry,
-    derived from the features' dur/next_gap (and the optional meta track grouping), no need to re-extract the library.
-    predict_timing() shares the pool with trajectory retrieval.
+    With 7-dim features (last dim = art) retrieval is conditioned. With 6-dim features (a library without articulation
+    labels) it falls back to a plain nearest neighbor (use_art=False). The timing table (N,2) holds [articulation ratio,
+    agogic ratio] per entry, derived from the features' dur/next_gap and the optional meta track grouping, so the
+    library does not need re-extracting. predict_timing() uses the same pools as trajectory retrieval.
     """
 
     def __init__(self, features, trajectories, slide_cap=SLIDE_RANGE_CAP, meta=None):
@@ -129,7 +137,7 @@ class ConditionedNN:
         self.use_art = self.features.shape[1] >= 7
         if self.use_art:
             art = self.features[:, 6].astype(np.int64)
-            # outlier filter: trajectories with too large a pitch range in the slide pool (the library has extreme slides >700 c, i.e. octave jumps)
+            # drop slide-pool trajectories with too large a pitch range (some exceed 700 c: octave jumps)
             rng = self.trajectories[:, 0].max(axis=1) - self.trajectories[:, 0].min(axis=1)
             keep = (art != 2) | (rng <= slide_cap)
             self.features, self.trajectories, art = (
@@ -145,7 +153,7 @@ class ConditionedNN:
         self._std = self.base.std(axis=0) + 1e-8
         self._norm = self.base / self._std
         self.timing = self._compute_timing(self.features, meta)
-        # continuous retrieval index: (track, note_idx) -> library index, used by predict(contiguity>0) to find "the note after the previous note"
+        # contiguous retrieval index: (track, note_idx) -> library index, so predict(contiguity>0) can find the note after the previous pick
         self.meta = meta if (meta is not None and len(meta) == len(self.features)) else None
         self.last_idx = None
         self._contig_index = {}
@@ -160,7 +168,7 @@ class ConditionedNN:
     def clone(self):
         """Shallow copy sharing all arrays, with only its own last_idx.
 
-        Real-time playing (MIDI thread) and offline rendering (UI thread) each get one, so the "previous note" memory of continuous retrieval does not cross over.
+        Live playing (MIDI thread) and offline rendering (UI thread) each get one, so their contiguous-retrieval state stays separate.
         """
         import copy
 
@@ -172,10 +180,10 @@ class ConditionedNN:
     def _compute_timing(features, meta):
         """[articulation ratio, agogic] per entry.
 
-        articulation ratio = sounding duration / IOI (IOI = dur + next_gap): legato≈1, staccato<1.
-        The guitar library has overlapping ring-out (dur>IOI), clamped to 1; next_gap>0.5 is treated as phrase end, not shortened.
-        agogic = this note's IOI / median IOI of the neighbourhood in the same piece (needs the meta track grouping):
-        rubato-style local stretching, clamped to 0.7–1.4; without meta it is always 1 (degrades to articulation only).
+        articulation ratio = sounding duration / IOI (IOI = dur + next_gap): legato ≈ 1, staccato < 1.
+        Guitar notes ring over the next onset (dur > IOI) and are clamped to 1; next_gap > 0.5 marks a phrase end and is not shortened.
+        agogic = this note's IOI / median IOI of its neighbors in the same piece (needs the meta track grouping):
+        local rubato, clamped to 0.7 to 1.4. Without meta it is always 1 (articulation only).
         """
         dur = features[:, 1].astype(np.float64)
         nxt = features[:, 3].astype(np.float64)
@@ -190,12 +198,12 @@ class ConditionedNN:
             by_track = {}
             for i, t in enumerate(track_of):
                 by_track.setdefault(t, []).append(i)
-            W = 4  # neighbourhood radius (±4 notes -> 9-note window)
+            W = 4  # neighborhood radius (±4 notes, a 9-note window)
             for idxs in by_track.values():
                 seq_ioi = ioi[idxs]
                 for j, i in enumerate(idxs):
                     if nxt[i] > 0.5:
-                        continue  # IOI at phrase end is meaningless, keep 1
+                        continue  # IOI at a phrase end is meaningless; keep 1
                     lo, hi = max(0, j - W), min(len(idxs), j + W + 1)
                     local = float(np.median(seq_ioi[lo:hi]))
                     if local > 1e-6:
@@ -234,15 +242,22 @@ class ConditionedNN:
     def predict(self, feat, prev_traj=None, concat_lambda=0.0, contiguity=0.0):
         """Retrieve one (4,48) trajectory.
 
-        concat_lambda>0: rerank the top-8 by concatenation cost against the previous note's endpoint; contiguity>0: if a candidate
-        is exactly the note after the source note chosen for the previous note (same track, note_idx+1), its cost is reduced by contiguity, so the whole phrase
-        tends to come from the same real phrase. The chosen library index is stored in self.last_idx.
+        concat_lambda > 0: rerank the top 8 by concatenation cost against the previous note's endpoint. contiguity > 0: a candidate
+        that directly follows the previous pick in its source (same track, note_idx+1) has its cost reduced by contiguity, so a
+        phrase tends to come from one recorded phrase. The chosen library index is stored in self.last_idx.
         """
+        return self.predict_with_duration(feat, prev_traj, concat_lambda, contiguity)[0]
+
+    def predict_with_duration(self, feat, prev_traj=None, concat_lambda=0.0, contiguity=0.0):
+        """Return the selected trajectory and its recorded duration from the same library row."""
+        idx = self._select(feat, prev_traj, concat_lambda, contiguity)
+        self.last_idx = idx
+        return self.trajectories[idx], float(self.features[idx, 1])
+
+    def _select(self, feat, prev_traj, concat_lambda, contiguity):
         last = getattr(self, "last_idx", None)
         if prev_traj is None or (concat_lambda <= 0 and contiguity <= 0):
-            idx = self._nearest(feat)
-            self.last_idx = idx
-            return self.trajectories[idx]
+            return self._nearest(feat)
         pool, dist = self._pool_and_dist(feat)
         k = min(8, len(pool))
         top_k = np.argpartition(dist, k)[:k] if k < len(pool) else np.arange(len(pool))
@@ -254,7 +269,7 @@ class ConditionedNN:
             pk = self._contig_key(last)
             if pk is not None:
                 want = (pk[0], pk[1] + 1)
-                # the next note is not necessarily in the top-8: if it is in the same-label pool, add it to the candidates
+                # the next source note may be outside the top 8; add it if it is in the same-label pool
                 nxt = self._contig_index.get(want) if hasattr(self, "_contig_index") else None
                 if nxt is not None and nxt in set(pool.tolist()) and nxt not in pool[top_k]:
                     j_extra = int(np.where(pool == nxt)[0][0])
@@ -272,17 +287,16 @@ class ConditionedNN:
             if total < best_cost:
                 best_cost = total
                 best_j = j
-        self.last_idx = int(pool[best_j])
-        return self.trajectories[self.last_idx]
+        return int(pool[best_j])
 
-    # distance mask for timing retrieval: drop the prev_gap/next_gap dims. gap is the output of timing behaviour,
-    # not a retrieval condition: retrieving with a legato query's gap=0 only returns legato notes, so timing would never transfer.
+    # Distance mask for timing retrieval: drop the prev_gap/next_gap dims. Gaps are what timing retrieval produces, so they
+    # cannot be a query condition: a legato query (gap=0) would only return legato notes and timing would never transfer.
     _TIMING_MASK = np.array([1.0, 1.0, 0.0, 0.0, 1.0, 1.0], np.float32)
 
     def predict_timing(self, feat):
         """Retrieve the (articulation ratio, agogic ratio) of the nearest entry.
 
-        Same pool as trajectory retrieval, but the distance only uses [midi, dur, phrase-start/phrase-end flags].
+        Same pool as trajectory retrieval; the distance uses only midi, dur and the phrase-start/phrase-end flags.
         """
         feat = np.asarray(feat, dtype=np.float32)
         if self.use_art:
@@ -298,16 +312,17 @@ class ConditionedNN:
         return float(r), float(g)
 
 
-TIMING_MAX_SHIFT = 0.08  # agogic onset shift cap (seconds): micro rubato, the macro rhythm is untouched
+TIMING_MAX_SHIFT = 0.08  # cap on the agogic onset shift (seconds): micro rubato that leaves the rhythm intact
 
 
 def apply_timing(notes, behavior_model, strength=1.0):
-    """Piano-roll note table -> new table with retrieved timing behaviour (the original is not modified).
+    """Piano-roll note table -> new table with retrieved timing behavior (the input is not modified).
 
-    Each note finds the nearest source note in the library using the same features as trajectory retrieval, and takes its articulation ratio (shortens the sounding
-    duration, creating a real gap within the IOI that the 80 ms rule in _phrases turns into a staccato attack) and agogic ratio
-    (onset micro-shift, clamped to ±80 ms). strength=0 returns the input unchanged; 1 = the library's timing at full strength.
-    Returns the input unchanged when behavior_model has no predict_timing (e.g. the distilled model).
+    Each note finds its nearest library note using the trajectory-retrieval features and takes two values from it.
+    The articulation ratio shortens the sounding duration; the resulting gap inside the IOI becomes a staccato attack
+    under the 80 ms rule in _phrases. The agogic ratio shifts the onset slightly (clamped to ±80 ms).
+    strength=0 returns the input unchanged; 1 applies the library's timing in full.
+    Also returns the input unchanged when behavior_model has no predict_timing (e.g. the distilled model).
     """
     if not notes or strength <= 0 or not hasattr(behavior_model, "predict_timing"):
         return notes
@@ -342,6 +357,14 @@ def apply_timing(notes, behavior_model, strength=1.0):
         nt2 = dict(nt)
         nt2["start"] = max(0.0, t0 + shift)
         nt2["len"] = new_len
+        connected = nt.get("legato") is True or a == "legato"
+        if i and connected and prev_gap <= 0.000100001 and t0 > float(seq[i - 1]["start"]):
+            # Timing retrieval may shorten the source note. Keep an explicitly
+            # connected boundary intact on the adjusted timeline.
+            source = out[-1]
+            spacing = t0 - float(seq[i - 1]["start"])
+            nt2["start"] = max(nt2["start"], source["start"] + min(0.05, spacing))
+            source["len"] = nt2["start"] - source["start"]
         out.append(nt2)
     return out
 
@@ -377,7 +400,7 @@ class _Voice:
 
 
 class NeuralTake:
-    """Load instruments on demand (~1s each the first time), then render() reuses them. CPU is enough (~80x real time)."""
+    """Loads instruments on demand (about 1 s each the first time); render() reuses them. CPU is enough (about 80x real time)."""
 
     def __init__(self, device=None):
         import threading
@@ -396,7 +419,7 @@ class NeuralTake:
         if str(instrument).startswith("ddsp:"):
             key = str(instrument)
             spec = _user_ddsp_spec(key[5:])
-            mt = spec["ckpt"].stat().st_mtime  # weights must be swapped after a timbre of the same name is rebaked
+            mt = spec["ckpt"].stat().st_mtime  # reload the weights when a timbre of the same name is rebaked
             if key not in self._voices or self._voices[key]._mtime != mt:
                 v = _Voice(spec, self.device)
                 v._mtime = mt
@@ -409,7 +432,7 @@ class NeuralTake:
         return self._voices[instrument]
 
     def _custom_nn(self, name):
-        """Load a behaviour-only source (BEHAVIOR_ONLY) or a user-defined library (user_styles) -> ConditionedNN."""
+        """Load a behavior-only source (BEHAVIOR_ONLY) or a user library (user_styles) -> ConditionedNN."""
         with self._style_lock:
             return self._custom_nn_unlocked(name)
 
@@ -436,17 +459,18 @@ class NeuralTake:
         return self._custom_nns[name]
 
     def resolve_behavior(self, behavior, timbre_voice=None, instrument_name=None):
-        """Behaviour source -> (behaviour model, envelope strategy). render and the desktop real-time behaviour mode share this one resolver.
+        """Behavior source -> (behavior model, envelope strategy). Shared by render and the desktop live behavior mode.
 
-        behavior: object with .predict -> used directly; None/""/same name as the timbre -> the timbre's own trajectory library
-        (raises ValueError when there is no timbre voice, e.g. an L0 capture timbre); built-in instrument name -> its trajectory library; otherwise ->
-        user_styles / distilled model, falling back to the timbre's own library if not found, and raising ValueError when there is nothing left.
+        behavior: an object with .predict is used directly. None, "" or the timbre's own name gives the timbre's trajectory
+        library (ValueError when there is no timbre voice, e.g. a captured spectral timbre). A built-in instrument name gives
+        its library. Anything else is looked up in user_styles and the distilled models, then falls back to the timbre's
+        own library; ValueError when nothing matches.
         """
         if hasattr(behavior, "predict"):
             return behavior, "sustain"
         if behavior in (None, "") or behavior == instrument_name:
             if timbre_voice is None:
-                raise ValueError("captured L0 timbre needs an explicit behavior library")
+                raise ValueError("a captured spectral timbre needs an explicit behavior library")
             return timbre_voice.nn, timbre_voice.envelope
         if behavior in INSTRUMENTS:
             v = self.voice(behavior)
@@ -459,7 +483,7 @@ class NeuralTake:
         return timbre_voice.nn, timbre_voice.envelope
 
     def list_behavior_sources(self):
-        """List all available behaviour sources: built-in instruments + behaviour-only sources + user-imported custom libraries."""
+        """List the available behavior sources: built-in instruments, behavior-only sources, distilled models and user libraries."""
         sources = []
         for k in INSTRUMENTS:
             sources.append(
@@ -498,7 +522,7 @@ class NeuralTake:
         return sources
 
     def import_style(self, npz_path):
-        """Import a style.npz (produced by extract_style.py) into user_styles, return its name."""
+        """Copy a style.npz (from tools/extract_style.py) into user_styles and return its name."""
         p = Path(npz_path)
         if not p.exists():
             raise FileNotFoundError(npz_path)
@@ -514,7 +538,7 @@ class NeuralTake:
         return name
 
     def delete_style(self, name):
-        """Delete a user-defined behaviour library (the name must resolve inside USER_STYLES_DIR, prevents ../ escapes)."""
+        """Delete a user behavior library. The name must resolve inside USER_STYLES_DIR (blocks ../ escapes)."""
         nm = str(name or "")
         if not nm or "/" in nm or "\\" in nm or nm in (".", ".."):
             return
@@ -539,7 +563,7 @@ class NeuralTake:
                     phrases.append(cur)
                     cur = []
                 else:
-                    cur[-1]["dur"] = max(0.05, t0 - cur[-1]["t0"])  # make monophonic: truncate at the next note's start
+                    cur[-1]["dur"] = max(0.05, t0 - cur[-1]["t0"])  # monophonic: truncate at the next note's start
             cur.append(
                 {
                     "t0": t0,
@@ -555,7 +579,7 @@ class NeuralTake:
 
     @staticmethod
     def _monophonize(notes):
-        """For chords at the same onset keep only the highest note (happens in DAW regions / hand-drawn piano rolls); the engine is monophonic."""
+        """Keep only the highest note of chords at one onset (common in DAW regions and drawn piano rolls); the engine is monophonic."""
         from analysis.midi_dialect import ImportReport, _monophonize
 
         events = [
@@ -592,25 +616,31 @@ class NeuralTake:
         motion=1.0,
         postfx=None,
         tail_s=0.5,
+        grid_lock=False,
+        preserve_vibrato_rate=False,
     ):
-        """[{midi,start,len,vel,art}] -> (float32 audio, sr). Empty input returns 0.1s of silence.
+        """[{midi,start,len,vel,art}] -> (float32 audio, sr). Empty input returns 0.1 s of silence.
 
         instrument: timbre (which DDSP model sounds).
-        behavior:   behaviour (which instrument's trajectory library supplies micro-dynamics + whose envelope);
-                    defaults to the same as instrument. Cross-instrument transfer = the two differ,
-                    e.g. behavior="guitar", instrument="violin" -> violin timbre played with guitar behaviour.
-                    Can also be a behaviour model object with .predict (the server's captured library).
-        traj_gain:  trajectory strength (1.0 = unchanged; larger exaggerates micro-dynamics, and intonation deviations grow with it).
+        behavior:   which trajectory library supplies micro-dynamics and the envelope; defaults to instrument.
+                    Cross-instrument transfer sets the two apart, e.g. behavior="guitar", instrument="violin"
+                    plays the violin timbre with guitar behavior. Also accepts an object with .predict
+                    (the server's captured library).
+        traj_gain:  trajectory strength (1.0 = unchanged; larger values exaggerate micro-dynamics and intonation deviations).
         noise_gain / noise_gate_db: DDSP noise-branch level and loudness gate (suppresses the noise floor).
-        vibrato_source: "retrieval" (default) / "model" (synthesise pitch vibrato with the learned vibrato model).
-        randomness: vibrato randomness 0–1 (only with vibrato_source="model").
-        timing: 0 (default, off) / 0–1 strength: before rendering, apply expressive timing retrieved from the behaviour
-                source to the note table (articulation shortening + agogic onset micro-shift).
-        continuity: concat_lambda for concatenation-cost reranking (0=off).
-        contiguity: continuous retrieval bonus (0=off): prefer the note that follows the previous note in its source phrase.
-        motion: strength with which L0 timbres use the behaviour library's 3rd/4th dims (brightness/breath motion), 0=off; ignored by DDSP.
-        postfx: {"brightness": 0–1, "reverb": 0–1} post-processing (see neural/postfx.py).
-        tail_s: tail length kept after the last note; the web side writes back to the DAW with 0.05 to keep the timeline exactly the same length.
+        vibrato_source: "retrieval" (default) / "model" (pitch vibrato from the learned vibrato model).
+        preserve_vibrato_rate: retime complete retrieved vibrato cycles. False (default) keeps normalized-time
+                    interpolation for eval scripts; the UI turns it on through UI_RENDER_DEFAULTS.
+        randomness: vibrato randomness, 0 to 1 (only with vibrato_source="model").
+        timing: 0 (default, off) or a strength up to 1: apply expressive timing retrieved from the behavior source
+                to the note table before rendering (articulation shortening and agogic onset shifts).
+        continuity: concat_lambda for concatenation-cost reranking (0 = off).
+        contiguity: contiguous-retrieval bonus (0 = off): prefer the note that follows the previous pick in its source phrase.
+        motion: how strongly spectral timbres follow the library's 3rd/4th dims (brightness and breath motion), 0 = off; ignored by DDSP.
+        postfx: {"brightness": 0 to 1, "reverb": 0 to 1} post-processing (see neural/postfx.py).
+        tail_s: tail kept after the last note. The web client passes 0.05 when writing back to the DAW so the clip length matches.
+        grid_lock: if True, note changes inside a phrase fall on the score grid (see control_from_behavior). False is the
+                   paper behavior, where each note starts 20 ms early and the offset accumulates.
         """
         import torch
 
@@ -620,8 +650,8 @@ class NeuralTake:
         if not notes:
             return np.zeros(int(0.1 * self.sr), np.float32), self.sr
         notes = self._monophonize(notes)
-        # timbre decoder: built-in name -> DDSP; object with render_control (runtime.engine.Engine,
-        # L0 capture timbre) -> additive synthesis with the same (f0, loudness) interface. Both share all the behaviour logic below.
+        # Timbre decoder: a built-in name uses DDSP. An object with render_control (runtime.engine.Engine, a captured
+        # spectral timbre) uses additive synthesis through the same (f0, loudness) interface. Both share the behavior logic below.
         l0 = hasattr(instrument, "render_control")
         v_timbre = None if l0 else self.voice(instrument)
         sr = int(instrument.sr) if l0 else self.sr
@@ -654,16 +684,19 @@ class NeuralTake:
                 concat_lambda=float(continuity),
                 contiguity=float(contiguity),
                 extra_dims=l0,
+                grid_lock=bool(grid_lock),
+                preserve_vibrato_rate=bool(preserve_vibrato_rate),
             )
             f0, loud = ctl[0], ctl[1]
             if l0:
-                # note starts within the phrase (control-stream coordinates): cumulative note durations minus crossfade overlap
-                cf_s = 0.02
+                # note starts within the phrase in control-stream time: cumulative durations, minus the crossfade
+                # overlap unless grid_lock
+                cf_s = 0.0 if grid_lock else 0.02
                 ons, acc = [], 0.0
                 for k, p in enumerate(ph):
                     ons.append(max(0.0, acc - k * cf_s))
                     acc += p["dur"]
-                # 0.1 s tail = 80 ms release, fits in a phrase gap of ≥80 ms
+                # 0.1 s tail (80 ms release) fits in a phrase gap of at least 80 ms
                 y = instrument.render_control(
                     f0.numpy()[0, :, 0],
                     loud.numpy()[0, :, 0],
@@ -716,7 +749,7 @@ _instance = None
 
 
 def get_neural_take():
-    """Process-wide singleton (lazily loaded by bridge)."""
+    """Process-wide singleton (created lazily by the bridge)."""
     global _instance
     if _instance is None:
         _instance = NeuralTake()

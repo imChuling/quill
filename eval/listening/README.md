@@ -30,7 +30,6 @@ not used in the paper.
 | `responses_abx_v2.csv` | Part 2 answers: `participant_id, trial_id, response` (`match`, `nonmatch` or `unsure`) |
 | `analyze_study_v2.py` | statistics exactly as preregistered |
 | `listening_stats_v2.json` | the script's output, one entry per number in the paper |
-| `analyze_listening.py` | analysis script for the v1 pilot format, kept for reference |
 
 The CSVs keep only anonymous IDs. There are no names, contact details or response times.
 

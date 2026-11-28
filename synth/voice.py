@@ -1,7 +1,7 @@
 """Single Voice: phase array, ADSR state machine, attack grain.
 
 Each Voice holds its own persistent state (phase, ADSR, control ramps, grain/noise read pointers) and accumulates its contribution into
-the main mix block per block. note-on resets phase; a stolen voice first fades out quickly over 3–5 ms before reuse; loudness and f0 ramp
+the main mix block per block. note-on resets phase; a stolen voice first fades out quickly over 3 to 5 ms before reuse; loudness and f0 ramp
 linearly within a block; the state is cleared when the envelope tail drops below -120 dB. This module depends only on numpy and the numba kernel.
 """
 
@@ -126,6 +126,7 @@ class Voice:
     def _clear_ctl(self):
         """Clear control-driven state; shared by note_on (a reused voice must not carry leftovers of the previous control stream) and runtime reset."""
         self._ctl_f0 = self._ctl_amp = self._ctl_tilt = self._ctl_nz = None
+        self._ctl_loop = None
         self._ctl_done = False
         self._ctl_s0 = 0
         self._ctl_xf_from = None
@@ -133,11 +134,12 @@ class Voice:
         self._ctl_xf_len = 0
 
     # ---- Control-driven: the same (f0, loudness) frame-stream interface as DDSP ----
-    def drive(self, f0_hz, amp, fps: float = 250.0, tilt_db=None, noise_mul=None):
+    def drive(self, f0_hz, amp, fps: float = 250.0, tilt_db=None, noise_mul=None, sustain_cycle=None):
         """Enter control-driven mode: render_into then takes f0/loudness from these two frame streams (linear interpolation, clamped to the last frame).
 
         The read position counts from samples_since_on, so this must be called right after note_on. tilt_db (dB/oct) and
-        noise_mul (noise layer multiplier) are optional and carry the behaviour library's brightness/breath motion.
+        noise_mul (noise layer multiplier) carry the library's brightness/breath motion. For live sustain,
+        sustain_cycle optionally holds a phase-aligned pitch cycle in cents starting at the last control frame.
         """
         switching = self._ctl_f0 is not None and self.active  # legato trajectory switch, the voice is already sounding
         self._ctl_f0 = np.ascontiguousarray(f0_hz, dtype=np.float64)
@@ -145,12 +147,18 @@ class Voice:
         self._ctl_fps = float(fps)
         self._ctl_tilt = None if tilt_db is None else np.ascontiguousarray(tilt_db, dtype=np.float64)
         self._ctl_nz = None if noise_mul is None else np.ascontiguousarray(noise_mul, dtype=np.float64)
+        self._ctl_loop = sustain_cycle
+        if sustain_cycle is not None:
+            self._ctl_center = self._ctl_f0[-1] * 2.0 ** (-sustain_cycle[0] / 1200)
+            self._ctl_peak_cents = max(1.0, float(np.max(np.abs(sustain_cycle))))
+            self._ctl_depth_ref = self._vib_depth or self._ctl_peak_cents
+            self._ctl_loop_gain = 1.0
         self._ctl_done = False  # until the trajectory ends the library's vibrato applies; the engine LFO is not added on top
         # read position counts from this drive call; samples_since_on is not reset on a legato trajectory switch
         self._ctl_s0 = int(self.samples_since_on) if switching else 0
         if switching:
             # note change: loudness and f0 transition from current values to the new stream over 20 ms (loudness linear, f0 geometric). A hard
-            # cut of several semitones within one block clicks; a 20 ms geometric transition is not heard as a slide but keeps the slope continuous.
+            # cut of several semitones within one block clicks; a 20 ms geometric transition keeps the slope continuous and is too short to hear as a slide.
             # The slow f0 that the formant mapping follows is not reset; the 120 ms smoothing walks it over. Resetting would jump harmonic gains.
             self._ctl_xf_from = float(self._ctl_last_amp)
             self._ctl_xf_f0 = float(self._ctl_last_f0)
@@ -165,7 +173,15 @@ class Voice:
         s_rel = s - self._ctl_s0
         p = s_rel * self._ctl_fps / self.sr
         last = len(self._ctl_f0) - 1
-        if p >= last:
+        if p >= last and self._ctl_loop is not None:
+            elapsed = p - last
+            phase = elapsed % len(self._ctl_loop)
+            i = int(phase)
+            c0, c1 = self._ctl_loop[i], self._ctl_loop[(i + 1) % len(self._ctl_loop)]
+            gain = 1 + (self._ctl_loop_gain - 1) * min(1.0, elapsed / (0.04 * self._ctl_fps))
+            f0 = self._ctl_center * 2.0 ** ((c0 + (phase - i) * (c1 - c0)) * gain / 1200)
+            amp = self._ctl_amp[last]
+        elif p >= last:
             if not self._ctl_done:  # trajectory finished: hold the last frame, the engine LFO vibrato takes over from here
                 self._ctl_done = True
                 self._vib_age = 0
@@ -309,7 +325,7 @@ class Voice:
             self.stage = _REL
 
     def steal(self, steal_ms: float):
-        """Voice stealing: enter fast release (3–5 ms); once faded, the engine reclaims it for reuse."""
+        """Voice stealing: enter fast release (3 to 5 ms); once faded, the engine reclaims it for reuse."""
         if self.active:
             self._rel_inc = 1.0 / max(1, steal_ms / 1000.0 * self.sr)
             self.stage = _REL
@@ -359,6 +375,9 @@ class Voice:
         """CC1 vibrato depth (cents); rate from library measurement or default. depth=0 turns it off."""
         if depth_cents > 0.0 and self._vib_depth <= 0.0:
             self._vib_age = 0  # new vibrato onset, go through delay and fade-in again
+        if self._ctl_loop is not None:
+            # A low wheel setting at attack must not amplify a 20-cent loop into a multi-semitone bend.
+            self._ctl_loop_gain = min(depth_cents / self._ctl_depth_ref, max(1.0, depth_cents / self._ctl_peak_cents))
         self._vib_depth = float(depth_cents)
         if rate_hz:
             self._vib_rate = float(rate_hz)
@@ -447,7 +466,7 @@ class Voice:
         base_b = self._glide_f0(pos1)
         self._glide_pos = pos1
         self.f0_base = base_b
-        # slide progress (a 0->1->0 arc), drives the friction-noise swell
+        # slide progress (an arc from 0 up to 1 and back), drives the friction-noise swell
         slide_u = (
             np.sin(np.pi * pos1 / self._glide_total)
             if (self._glide_total > 1 and pos1 < self._glide_total and self._glide_stren > 0)
@@ -491,7 +510,7 @@ class Voice:
         if ctl:  # control-driven: f0 comes from the external frame stream
             base_a, base_b = cf0_a, cf0_b
             self.f0_base = base_b
-            # the formant mapping follows f0 after 120 ms first-order smoothing: slides/note changes still change colour, but vibrato (5–7 Hz)
+            # the formant mapping follows f0 after 120 ms first-order smoothing: slides/note changes still change colour, but vibrato (5 to 7 Hz)
             # does not sample back and forth across spectral peaks, otherwise harmonic amplitudes would wobble with the vibrato
             self._ctl_f0_slow += (base_b - self._ctl_f0_slow) * (1.0 - np.exp(-n / (0.12 * self.sr)))
             self.gain_k[:] = self._compute_gain_k(self._ctl_f0_slow)
@@ -578,7 +597,7 @@ class Voice:
             loud_a *= 1.0 - self._art_depth * np.sin(np.pi * pa)
             loud_b *= 1.0 - self._art_depth * np.sin(np.pi * pb)
             self._art_pos += n
-        tilt_dyn = _P.tone_tilt  # dynamic tilt (dB/oct): Brightness knob, darkening and brightness breathing merged into one power
+        tilt_dyn = _P.tone_tilt  # dynamic tilt (dB/oct): Brightness knob, darkening and brightness breathing summed into one tilt
         if ctl and self._ctl_tilt is not None:  # the behaviour library's brightness motion, centroid residual -> dB/oct
             tilt_dyn += self._ctl_aux(self._ctl_tilt, s0 + n // 2)
         if _P.live_dark > 0.0:

@@ -1,10 +1,14 @@
-"""E3: decoder-independent evidence: source attribution for the L0 capture timbre.
+"""Behavior/timbre attribution on a DDSP decoder trained from an in-app capture.
 
-Uses glass_studio (L0 capture DDSP) as a 4th timbre and runs the same protocol as exp2/exp7,
-a 2×2 behaviour × timbre attribution matrix (two melodies × pairs). Verifies that behaviour/timbre decoupling still holds on a DDSP decoder
-outside the training set.
+Uses assets/user_ddsp/glass_studio.pt, a glass DDSP model trained through the
+app's capture path, as a fourth timbre. Runs the same protocol as
+exp2_decoupling and exp7_glass_2x2 in tools/eval_quill.py: a 2×2 behaviour ×
+timbre attribution matrix over two melodies. Checks that behaviour/timbre
+decoupling still holds on a decoder trained outside the URMP data.
 
-Run: cd ~/Desktop/MT/project/quill && python tools/eval_l0_attribution.py
+Writes checkpoints/eval/l0_attribution.json and the rendered wavs.
+
+Run: python tools/eval_l0_attribution.py
 """
 
 import json
@@ -150,7 +154,7 @@ def main():
     TR = 12
     bsig, tsig = {}, {}
 
-    print("\n=== E3: L0 capture decoder-independent evidence (glass_l0×violin 2×2) ===")
+    print("\n=== Captured glass decoder: attribution (glass_l0×violin 2×2) ===")
     for mname in ["lyrical", "folk"]:
         score = [(m + TR, d, 0 if a == 2 else a) for (m, d, a) in MELODIES[mname]]
         for beh in ["glass", "violin"]:

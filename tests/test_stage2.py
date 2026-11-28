@@ -1,4 +1,4 @@
-"""Stage 2 unit tests: residual / noise / formant redirection / snapshot serialisation."""
+"""Unit tests for residual / noise / formant redirection / snapshot serialisation."""
 
 import numpy as np
 import pytest
@@ -101,7 +101,7 @@ def test_attack_residual_length():
 
 
 # --------------------------------------------------------------------------- #
-# FR-3 formant preservation vs carry-over by index (chipmunk)
+# formant preservation vs carry-over by index (chipmunk)
 # --------------------------------------------------------------------------- #
 def test_formant_preservation_vs_index():
     K = 30

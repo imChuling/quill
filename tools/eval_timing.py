@@ -1,20 +1,22 @@
-"""Expressive timing evaluation: does the timing signature follow the behaviour source (2×2) + ear-test A/B audio.
+"""Expressive timing: does the timing signature follow the behaviour source (2×2)?
 
-The "immediate next step" promised in the paper's Conclusion. timing v1 = articulation ratio (sounding/IOI) retrieved
-from the library + agogic (local IOI stretching), see neural_take.apply_timing.
+Timing combines an articulation ratio (sounding time / IOI) retrieved from
+the library with agogic IOI stretching; see neural_take.apply_timing.
 
-Experiment design (mirrors the source-attribution protocol):
+Design, following the source-attribution protocol:
   behaviour ∈ {violin, guitar} × timbre ∈ {violin, guitar}, timing=1.0.
-  For each render, extract the timing signature from the transformed note table:
+  Each render's timing signature comes from the transformed note table:
     [median articulation ratio, IQR articulation ratio, detach fraction (gaps >80ms)]
-  Check that the distance from the signature to "the matching behaviour source's library signature" < the distance to "the other library's signature" (ratio<1 = pass).
-  The note table is the ground truth for audio timing: _phrases places phrases at absolute times,
-  so gaps are real silence in the rendered audio.
+  A cell passes when the signature is closer to its own behaviour library's
+  signature than to the other library's (ratio < 1).
+  The note table is the ground truth for audio timing. _phrases places
+  phrases at absolute times, so gaps are real silence in the rendered audio.
 
-Ear test (batched): checkpoints/eval_timing/*.wav
+A/B listening clips: checkpoints/eval_timing/*.wav
   {lyrical,folk} × viT × {viB,guB} × timing{on,off} = 8 clips.
 
-Run: conda run -n mt python tools/eval_timing.py
+Run: python tools/eval_timing.py
+Outputs: checkpoints/eval/timing_results.json
 """
 
 import json
@@ -36,7 +38,7 @@ ART_NAMES = {0: "", 1: "vibrato", 2: "slide"}
 
 
 def melody_notes(score):
-    """eval_quill's (midi,dur,art) sequence -> piano-roll note table (legato nominal timing)."""
+    """Convert an eval_quill (midi,dur,art) sequence to a piano-roll note table with legato nominal timing."""
     notes, t = [], 0.0
     for midi, dur, art in score:
         notes.append({"midi": midi, "start": t, "len": dur, "vel": 100, "art": ART_NAMES[art]})
@@ -45,7 +47,7 @@ def melody_notes(score):
 
 
 def timing_signature(notes):
-    """Note table -> [median art-ratio, IQR art-ratio, detach fraction]."""
+    """Return [median art-ratio, IQR art-ratio, detach fraction] for a note table."""
     seq = sorted(notes, key=lambda x: float(x["start"]))
     ratios, detached = [], []
     for i in range(len(seq) - 1):
@@ -114,7 +116,7 @@ def run_attribution(nt, behaviors, lib_sigs, strength=1.0):
 
 
 def run_sweep(nt, behaviors):
-    """strength sweep: render the SWEEP_PAIRS combinations for each strength value, for ear-test calibration."""
+    """Render the SWEEP_PAIRS combinations at each strength value, for calibration by listening."""
     sweep_dir = OUT_DIR / "sweep"
     sweep_dir.mkdir(parents=True, exist_ok=True)
     wavs = []
@@ -134,7 +136,7 @@ def main():
     import argparse
 
     ap = argparse.ArgumentParser()
-    ap.add_argument("--sweep", action="store_true", help="strength sweep for ear-test calibration")
+    ap.add_argument("--sweep", action="store_true", help="strength sweep for calibration by listening")
     args = ap.parse_args()
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -148,7 +150,7 @@ def main():
     # ---- 2×2 timing attribution ---- #
     checks, details = run_attribution(nt, behaviors, lib_sigs, strength=1.0)
 
-    # ---- Ear-test A/B audio (timing on/off × behaviour source) ---- #
+    # ---- A/B listening audio (timing on/off × behaviour source) ---- #
     wavs = []
     for mname in ["lyrical", "folk"]:
         for beh in behaviors:
@@ -158,9 +160,9 @@ def main():
                 name = f"{mname}_viT_{beh[:2]}B_{tstr}.wav"
                 sf.write(str(OUT_DIR / name), y, sr)
                 wavs.append(name)
-    print(f"ear-test audio {len(wavs)} clips -> {OUT_DIR}")
+    print(f"A/B audio {len(wavs)} clips -> {OUT_DIR}")
 
-    # ---- strength sweep (generated additionally with --sweep) ---- #
+    # ---- strength sweep (only with --sweep) ---- #
     sweep_wavs = []
     sweep_attr = {}
     if args.sweep:

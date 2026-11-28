@@ -1,6 +1,6 @@
 """Fréchet Audio Distance (FAD) evaluation: the standard distribution-level metric for timbre fidelity.
 
-E2 v2 design (2026-11):
+Design:
   3 arms (reference / Quill / sampler) × 2 instruments (glass / guitar)
   + split-half floor + bootstrap CI
 
@@ -11,9 +11,9 @@ E2 v2 design (2026-11):
   VGGish is the primary metric; MFCC uses frame-level statistics. Both instruments are in-sample.
 
 Usage:
-  conda run -n mt python eval/fad.py --e2
-  conda run -n mt python eval/fad.py --e2 --instrument glass
-  conda run -n mt python eval/fad.py --ref-dir X --eval-dir Y
+  python eval/fad.py --e2
+  python eval/fad.py --e2 --instrument glass
+  python eval/fad.py --ref-dir X --eval-dir Y
 """
 
 from __future__ import annotations
@@ -100,7 +100,7 @@ def _mfcc_fad(dir_a: Path, dir_b: Path) -> float | None:
                              b.mean(0), np.cov(b, rowvar=False))
 
 
-# ─── E2: Glass ─────────────────────────────────────────────────────────────── #
+# ─── Glass ─────────────────────────────────────────────────────────────────── #
 
 def _cut_glass_reference(out_dir: Path) -> int:
     """Cut glass_perf_studio.wav into segments by style library t_on/dur; keep only ≥1 s."""
@@ -212,7 +212,7 @@ def _build_sampler_glass(meta: list[dict], out_dir: Path) -> int:
     return count
 
 
-# ─── E2: Guitar helpers ───────────────────────────────────────────────────── #
+# ─── Guitar helpers ───────────────────────────────────────────────────────── #
 
 def _guitar_phrases(meta: list[dict], seg_dur: float = 3.0,
                     max_phrases: int = 200):
@@ -289,7 +289,7 @@ def _extract_guitar_source_note(meta: list[dict],
     return seg, src_midi
 
 
-# ─── E2: Guitar ───────────────────────────────────────────────────────────── #
+# ─── Guitar ───────────────────────────────────────────────────────────────── #
 
 def _cut_guitar_reference(out_dir: Path, max_segs: int = 200,
                           seg_dur: float = 3.0,
@@ -481,18 +481,18 @@ def _bootstrap_comparison(ref_dir: Path, quill_dir: Path,
     }
 
 
-# ─── E2 main ───────────────────────────────────────────────────────────── #
+# ─── Main ───────────────────────────────────────────────────────────── #
 
 def run_e2(out_dir: Path, instrument: str = "all",
            guitarset_dir: Path | None = None):
-    """E2 FAD: 3 arms × instruments. VGGish is the primary metric, frame-level MFCC is auxiliary."""
+    """FAD for 3 arms × instruments. VGGish is the primary metric, frame-level MFCC is auxiliary."""
     out_dir.mkdir(parents=True, exist_ok=True)
     results: dict = {}
     instruments = ["glass", "guitar"] if instrument == "all" else [instrument]
 
     for inst in instruments:
         print(f"\n{'='*60}")
-        print(f"  E2 FAD: {inst}")
+        print(f"  FAD: {inst}")
         print(f"{'='*60}")
 
         ref_dir = out_dir / inst / "reference"

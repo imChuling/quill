@@ -1,4 +1,4 @@
-"""Stage 6 unit tests: gesture interpreter (pluck/legato/slide/strum/vibrato) + glide rendering."""
+"""Unit tests for the gesture interpreter (pluck/legato/slide/strum/vibrato) + glide rendering."""
 
 import numpy as np
 
@@ -101,7 +101,7 @@ def test_velocity_affects_slide_speed():
 
 
 # --------------------------------------------------------------------------- #
-# rendering: glide / vibrato really happen
+# rendering: glide / vibrato take effect
 # --------------------------------------------------------------------------- #
 def test_slide_renders_f0_glide():
     gi = GestureInterpreter()
@@ -153,7 +153,7 @@ def test_full_phrase_renders_clean():
 # library slide curve
 # --------------------------------------------------------------------------- #
 def test_fr9_recombination_decoupled():
-    """FR-9: same articulation library + two different timbres -> same technique (f0 track), different timbre (harmonic structure)."""
+    """Same articulation library + two different timbres -> same technique (f0 track), different timbre (harmonic structure)."""
     lib = {
         "slide": [
             {
@@ -187,7 +187,7 @@ def test_fr9_recombination_decoupled():
 
     yx, yy = _render(instX), _render(instY)
 
-    # technique decoupling: the slide f0 end point is the same for both timbres (both ~523Hz = note67)
+    # technique decoupling: the slide f0 end point is the same for both timbres (both ~392Hz = note67)
     fx = _dom(yx[int(0.9 * SR) : int(1.1 * SR)])
     fy = _dom(yy[int(0.9 * SR) : int(1.1 * SR)])
     assert abs(fx - fy) < 6, f"same articulation, different timbres should share the f0 track: {fx:.0f} vs {fy:.0f}"

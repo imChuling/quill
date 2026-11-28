@@ -4,8 +4,8 @@ A `.tplib` file stores the articulations of the spectral (L0) instrument: how it
 start, slide, join and strum. It is separate from the note-level behavior library
 (`behavior_library_format.md`), which feeds the retrieval renderer.
 
-An articulation library holds **control curves that can be retargeted, not audio slices**.
-That is the difference from a sampler. A slide is stored as a normalized curve that can be
+An articulation library holds **control curves that can be retargeted**. A sampler holds
+audio slices. A slide is stored as a normalized curve that can be
 stretched to any interval and duration, and a strum is stored as per-string time offsets
 that can be applied to any chord. Libraries can be shared and combined.
 

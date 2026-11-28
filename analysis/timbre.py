@@ -198,7 +198,7 @@ def analyze_timbre(
             # when the cut falls mid-recording (not at a natural attack) the segment has no real attack, and the start of the residual is only the harmonic model's
             # mismatch transient at the artificial cut; storing it as an attack grain would replay a "click" on every key, so attack extraction is skipped here.
             # A plucked note's stable window naturally starts after the attack (pitch is unstable during the attack), so look back 0.45s: if there is
-            # a real silence->burst attack, move the window back to include it and extract the grain as usual (the source of the plucked character).
+            # a real silence-to-burst attack, move the window back to include it and extract the grain as usual (the source of the plucked character).
             window_mid_cut = a > int(0.12 * sr)
             if window_mid_cut:
                 lb = np.asarray(y[max(0, a - int(0.45 * sr)) : a], np.float64)

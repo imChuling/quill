@@ -1,9 +1,9 @@
-"""Residual quality / SNT validation: shows that the SMS "harmonic + stochastic" assumption holds on real material (FR-2 extension).
+"""Residual quality / SNT validation: shows that the SMS "harmonic + stochastic" assumption holds on real material.
 
 On real recordings: harmonic subtraction gives the residual, which median filtering splits into transient + stochastic floor, quantifying:
   (1) energy share of the three layers (harmonic / transient / stochastic);
-  (2) **spectral flatness**: the stochastic floor should be high (noise-like), harmonic resynthesis low (tone-like), transient in between: shows the residual really is "noise-like";
-  (3) **temporal concentration**: the transient should be highly time-local (small), the stochastic floor diffuse (large): shows the transient really is the attack burst.
+  (2) **spectral flatness**: the stochastic floor should be high (noise-like), harmonic resynthesis low (tone-like), transient in between: shows the residual is noise-like;
+  (3) **temporal concentration**: the transient should be highly time-local (small), the stochastic floor diffuse (large): shows the transient is the attack burst.
 
 Run: python -W ignore -m eval.residual_quality [--idmt <root>]
 """

@@ -1,11 +1,12 @@
-"""E1 MIDI-DDSP rendering: produce audio for QB×MD and MB×MD conditions.
+"""MIDI-DDSP rendering for the cross-comparison: audio for the QB×MD and MB×MD conditions.
 
-Runs in the `mididdsp` conda environment (tensorflow-macos 2.9 + midi-ddsp 0.2.6).
-Reads teacher exports from checkpoints/eval/mididdsp_exports/*.npz, re-synthesizes
-with real DDSP processor group, optionally swapping f0 and loudness from Quill.
+Runs in a separate MIDI-DDSP environment (tensorflow-macos 2.9 + midi-ddsp 0.2.6).
+Reads teacher exports from checkpoints/eval/mididdsp_exports/*.npz and
+re-synthesizes them with the MIDI-DDSP processor group, optionally swapping in
+f0 and loudness from Quill.
 
-Usage:
-    conda run -n mididdsp python tools/mididdsp_render.py \
+Usage (in the MIDI-DDSP environment):
+    python tools/mididdsp_render.py \
         --quill-controls checkpoints/eval/e1_quill_controls/
 """
 
@@ -149,7 +150,7 @@ def load_export(melody):
 
 
 def synthesize_with_mididdsp(midi_path, seed):
-    """Re-run MIDI-DDSP synthesis. Model loaded FIRST, then seed set (matching export order)."""
+    """Re-run MIDI-DDSP synthesis. Load the model first, then set the seed, matching the export order."""
     import tensorflow as tf
     from midi_ddsp.midi_ddsp_synthesize import load_pretrained_model
     from midi_ddsp.utils.midi_synthesis_utils import synthesize_mono_midi
@@ -218,7 +219,7 @@ def main():
 
     scores = strip_slides(SCORES) if args.no_slide else SCORES
     if args.no_slide:
-        print("--no-slide: art=2 → art=0")
+        print("--no-slide: art=2 -> art=0")
 
     OUT.mkdir(parents=True, exist_ok=True)
 
@@ -255,7 +256,7 @@ def main():
             print(f"  vs stored audio: corr={corr:.6f}")
             if corr < 0.999:
                 print(f"  FATAL: corr {corr:.6f} < 0.999. "
-                      f"Seed not reproducing — check model load / seed order.")
+                      f"Seed does not reproduce; check model load / seed order.")
                 sys.exit(1)
         else:
             print(f"  WARNING: no stored audio at {ref_path}")

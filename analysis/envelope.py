@@ -1,10 +1,10 @@
 """True Envelope spectral envelope estimation (Röbel & Rodet 2005).
 
-Iterative cepstral true envelope: repeatedly "take the pointwise max of the spectrum and the current envelope -> cepstral lowpass smoothing" until the
-envelope lies above the spectral peaks everywhere, giving a continuous, smooth spectral envelope through the harmonic peaks (formant structure).
+Iterative cepstral true envelope: take the pointwise max of the spectrum and the current envelope, smooth it with a cepstral lowpass, and repeat until the
+envelope lies above the spectral peaks everywhere. The result is a smooth spectral envelope through the harmonic peaks (formant structure).
 
-Not used in the synthesis path: for cross-pitch fidelity, the smoothed envelope loses the harmonic-level detail needed to match the real spectrum,
-so linear interpolation of the measured harmonic amplitudes works better. Kept as a tool for spectral-envelope visualisation / the noise side. Depends only on numpy.
+Not used in the synthesis path. For cross-pitch fidelity the smoothed envelope loses the per-harmonic detail needed to match the real spectrum,
+so linear interpolation of the measured harmonic amplitudes works better. Kept for spectral-envelope visualisation and the noise side. Depends only on numpy.
 """
 
 from __future__ import annotations
@@ -15,8 +15,8 @@ import numpy as np
 def true_envelope(logmag, order, n_iter=200, thresh_db=2.0):
     """Estimate the True Envelope (log envelope of the same length) of the log magnitude spectrum `logmag` (rfft bins).
 
-    order: cepstral order (number of low-quefrency coefficients kept; smaller is smoother). Empirically order≈sr/(2*f0),
-           chosen slightly below the quefrency of the f0 period so the envelope smooths over harmonics but keeps formants.
+    order: cepstral order (number of low-quefrency coefficients kept; smaller is smoother). envelope_from_audio uses
+           0.7*sr/f0, slightly below the quefrency of the f0 period, so the envelope smooths over harmonics and keeps formants.
     """
     logmag = np.asarray(logmag, dtype=np.float64)
     B = len(logmag)

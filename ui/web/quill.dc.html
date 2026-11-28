@@ -62,7 +62,10 @@
   .ta:hover { background: rgba(40,34,24,.92); color: #f0e6cc; }
   .ta.tdel.armed { background: #a13a2b; color: #fff; border-color: #7e2d20; }
   .tonewrap { display: flex; flex-wrap: wrap; gap: 9px; max-height: 152px; overflow-y: auto;
-              padding: 2px 2px 4px 0; }
+              padding: 2px 2px 4px 0; flex: 0 1 auto; min-height: 76px; }
+  .capcol { scrollbar-width: thin; }
+  .capcol::-webkit-scrollbar { width: 6px; }
+  .capcol::-webkit-scrollbar-thumb { background: rgba(176,141,79,.3); border-radius: 3px; }
   .tonewrap::-webkit-scrollbar { width: 6px; }
   .tonewrap::-webkit-scrollbar-thumb { background: rgba(176,141,79,.35); border-radius: 3px; }
   .tonewrap::-webkit-scrollbar-thumb:hover { background: rgba(176,141,79,.55); }
@@ -116,7 +119,7 @@
     <div style="flex:1;display:flex;min-height:0;">
 
       <!-- ---------- LEFT : CAPTURE (dark) ---------- -->
-      <div style="width:312px;flex:none;background:linear-gradient(176deg,#16140f,#1d1a12);color:#e8e0cd;display:flex;flex-direction:column;border-right:1px solid rgba(176,141,79,.18);">
+      <div class="capcol" style="width:312px;flex:none;min-height:0;overflow-y:auto;background:linear-gradient(176deg,#16140f,#1d1a12);color:#e8e0cd;display:flex;flex-direction:column;border-right:1px solid rgba(176,141,79,.18);">
         <div style="padding:16px 20px 0;display:flex;align-items:baseline;justify-content:space-between;">
           <div style="font-family:'Cormorant SC',serif;letter-spacing:.26em;font-size:13px;color:#c9a86a;">CAPTURE</div>
           <div style="font-size:13px;font-style:italic;color:#7d7259;">the colour-pick</div>
@@ -175,12 +178,12 @@
         <div style="flex:1;"></div>
 
         <!-- saved tones library (timbre library: default + saved capture timbres) -->
-        <div style="padding:12px 20px 16px;border-top:1px solid rgba(176,141,79,.14);">
-          <div style="display:flex;align-items:center;gap:8px;margin-bottom:9px;">
-            <span title="Pick the instrument. Captured tones (live) play the keys and render; built-in and baked DDSP timbres render in the piano roll. ⟷ marks a tone that also has a behavior library from the same recording." style="font-family:'Spline Sans Mono',monospace;font-size:9px;letter-spacing:.1em;color:#7d7259;cursor:help;">TIMBRE <span style="color:#5a5446;">· live / render · ⟷ same recording</span></span>
+        <div style="padding:12px 20px 16px;border-top:1px solid rgba(176,141,79,.14);flex:0 1 auto;min-height:0;display:flex;flex-direction:column;">
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:9px;flex:none;">
+            <span title="Pick the instrument. Captured tones (live) play the keys and render; built-in and baked DDSP timbres render in the piano roll. ⟷ marks a tone that also has a behavior library from the same recording." style="font-family:'Spline Sans Mono',monospace;font-size:9px;letter-spacing:.1em;color:#7d7259;cursor:help;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">TIMBRE <span style="color:#5a5446;">· live / render · ⟷ same take</span></span>
             <div style="flex:1;"></div>
             <input id="quillToneInput" ref="{{ toneNameRef }}" placeholder="name…" style="width:90px;background:rgba(232,224,205,.06);border:1px solid rgba(176,141,79,.28);border-radius:5px;padding:4px 8px;color:#e8e0d0;font-size:11px;font-family:'Spline Sans Mono',monospace;outline:none;" />
-            <span class="qbtn qshine" onClick="{{ saveTone }}" title="Save the captured tone" style="cursor:pointer;font-family:'Spline Sans Mono',monospace;font-size:10px;color:#1a1208;background:radial-gradient(circle at 40% 30%,#caa86b,#9a7c40 70%);padding:5px 11px;border-radius:5px;">+ Save</span>
+            <span class="qbtn qshine" onClick="{{ saveTone }}" title="Save the captured tone" style="flex:none;white-space:nowrap;cursor:pointer;font-family:'Spline Sans Mono',monospace;font-size:10px;color:#1a1208;background:radial-gradient(circle at 40% 30%,#caa86b,#9a7c40 70%);padding:5px 11px;border-radius:5px;">+ Save</span>
           </div>
           <div class="tonewrap">
             <sc-for list="{{ palette }}" as="c" hint-placeholder-count="3">

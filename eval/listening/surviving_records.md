@@ -34,4 +34,3 @@ Eight of the 13 participants had formal musical training (reported verbally at t
 The v1 summaries pointed the same way as v2, but without per-participant data they could
 not support per-trial or per-listener claims. The v2 study keeps every answer,
 randomizes per participant and fixed its analysis plan before collecting data.
-`analyze_listening.py` holds the v1 data format for reference.

@@ -1,4 +1,4 @@
-"""Regression for new sprint code: f0 fallback correction + corpus build/retrieve + flatten/reconstruct representation."""
+"""f0 fallback correction, corpus build/retrieve and the flatten/reconstruct representation."""
 
 import numpy as np
 import pytest
@@ -12,7 +12,7 @@ from synth.render import render
 SR = 44100
 
 
-# ---- f0 hint correction (review #2) ----
+# ---- f0 hint correction ----
 def test_snap_harmonic_error():
     hint = 46.0
     out = _snap_to_hint(np.full(50, 3 * hint), hint)  # locked to the 3rd harmonic
@@ -45,7 +45,7 @@ def test_snap_all_invalid():
     assert np.allclose(out, 100.0)
 
 
-# ---- flatten / reconstruct representation (review #1) ----
+# ---- flatten / reconstruct representation ----
 def _synthetic_snapshot(f0=200.0, T=24, formant_hz=700.0):
     K, M = 60, 40
     k = np.arange(1, K + 1)
@@ -83,7 +83,7 @@ def test_reconstruct_renders():
     assert np.isfinite(y).all() and np.max(np.abs(y)) > 1e-4
 
 
-# ---- corpus build -> retrieve (review #4) ----
+# ---- corpus build -> retrieve ----
 def _tone(midi, sr=SR, dur=0.6):
     f0 = 440 * 2 ** ((midi - 69) / 12)
     t = np.arange(int(sr * dur)) / sr

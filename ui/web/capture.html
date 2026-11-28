@@ -479,7 +479,7 @@
         if(d.state==='training'){ st('Baking “'+d.name+'” · step '+(d.step||0)+'/'+d.steps+(d.loss!=null?' · loss '+d.loss:'')+(d.best_val!=null?' · val '+d.best_val:'')); }
         else if(d.state==='preparing'){ st('Baking “'+d.name+'” — tracking pitch'+(d.eta_s?' (~'+Math.round(d.eta_s)+' s for a '+d.take_s+' s take)':'')+'…'); }
         if(d.state==='done'){ window._baking=false; syncBake(); st('Baked “'+d.name+'”'+(d.best_val!=null?' (val '+d.best_val+')':'')+' — pick 🧪 '+d.name+' in TIMBRE.', false, true); return; }
-        if(d.state==='failed'){ window._baking=false; syncBake(); st('Bake failed: '+(d.msg||'see assets/user_ddsp/_bake.log'), true); return; }
+        if(d.state==='failed'){ window._baking=false; syncBake(); st('Bake failed: '+(d.msg||'the training process stopped'), true); return; }
         setTimeout(poll, 1000);
       })();
     };

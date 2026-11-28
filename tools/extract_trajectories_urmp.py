@@ -1,6 +1,6 @@
 """Rebuild the URMP-derived behavior libraries (violin / trumpet) from URMP stems.
 
-The two URMP libraries shipped in `checkpoints/` are NOT redistributed (see
+The two URMP libraries used in `checkpoints/` are not redistributed (see
 `checkpoints/MODEL_CARDS.md`, "Distribution policy"). To rebuild them, register for
 URMP, download the dataset, then run:
 
@@ -13,12 +13,12 @@ Then add the v1.0 metadata fields:
 
     python tools/upgrade_library_format.py
 
-Provenance. This is the script that produced the libraries used in the ISMIR LBD 2026
-paper (first committed as the server-side violin script in 51fd779, removed in the
-370da7c cleanup, restored here). Changes relative to that version are limited to:
+Provenance. This is the script that produced the libraries used in the ISMIR 2026
+Late-Breaking Demo paper, restored from the project history. Changes relative to
+that version are limited to:
   * instrument selected by `--inst` (the trumpet library was built with a copy whose
     only difference was the `_tpt_` filename glob), paths taken from the command line
-    instead of hard-coded server paths, and v1.0 metadata written directly;
+    instead of hard-coded paths, and v1.0 metadata written directly;
   * no change to note filtering, feature construction, trajectory extraction or the
     articulation classifier. `tests/test_urmp_extraction_rules.py` asserts that these
     rules reproduce 100% of the labels and context features stored in the shipped
@@ -123,7 +123,7 @@ def context_features(notes, i, art):
 
 
 def extract_stem(wav_path, notes_path):
-    """One stem → (features, trajectories, confidence, meta) lists."""
+    """Return (features, trajectories, confidence, meta) lists for one stem."""
     y, sr = sf.read(str(wav_path), dtype="float32")
     if y.ndim > 1:
         y = y.mean(axis=1)

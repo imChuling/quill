@@ -1,9 +1,9 @@
-"""CLI: MIDI of any dialect -> Quill unified IR.
+"""Convert a MIDI file of any dialect to Quill's unified score format.
 
-Run: conda run -n mt python tools/import_midi.py <file.mid> [--json out.json]
+Run: python tools/import_midi.py <file.mid> [--json out.json]
 
-Prints the detection report and the converted score; with --json the machine-readable result is also saved.
-Import only, no rendering (rendering goes through the existing transfer_demo / perform pipeline).
+Prints the detection report and the converted score. With --json it also
+saves the result as JSON. The script only imports; it does not render.
 """
 
 import argparse
@@ -40,7 +40,7 @@ def main():
     if rep.n_channels_merged:
         acts.append(f"merged channels ×{rep.n_channels_merged}")
     if rep.n_bend_slide or rep.n_bend_vibrato:
-        acts.append(f"bend→slide ×{rep.n_bend_slide}, bend→vibrato ×{rep.n_bend_vibrato}")
+        acts.append(f"bend->slide ×{rep.n_bend_slide}, bend->vibrato ×{rep.n_bend_vibrato}")
     if rep.n_chord_notes_dropped or rep.n_overlaps_trimmed:
         acts.append(f"removed chord notes ×{rep.n_chord_notes_dropped}, trimmed overlaps ×{rep.n_overlaps_trimmed}")
     if rep.n_drum_tracks_dropped:

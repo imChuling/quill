@@ -1,14 +1,29 @@
 """Microphone capture, Demucs separation and timbre library management (Bridge mixin).
 
-Capture flow: capture_start opens its own InputStream (44.1 kHz mono, buffers at most 65 s);
-capture_stop or capture_from_file hands the audio to _capture_audio: silence trimming, spectral-gate denoising,
-analyze_timbre gives the snapshot, and after build_instrument it is hot-swapped into the engine. User timbres are .npz files under USER_TONES;
-_tone_path ensures names cannot escape that directory.
+Capture flow: capture_start opens its own InputStream (44.1 kHz mono, buffers at most 65 s).
+capture_stop or capture_from_file passes the audio to _capture_audio, which trims silence, applies a spectral gate,
+runs analyze_timbre for the snapshot, builds the instrument and hot-swaps it into the engine. User tones are .npz
+files under USER_TONES; _tone_path keeps names inside that directory.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
+
+
+def _publish_take(path, audio, sr):
+    """Readers opening this path always see a complete capture."""
+    from tempfile import NamedTemporaryFile
+
+    import soundfile as sf
+
+    with NamedTemporaryFile(dir=path.parent, suffix=".wav", delete=False) as tmp:
+        staged = Path(tmp.name)
+    try:
+        sf.write(str(staged), audio, sr)
+        staged.replace(path)
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 class BridgeCaptureMixin:
@@ -43,7 +58,7 @@ class BridgeCaptureMixin:
             self._cap_frames.append(indata[:, 0].copy())
 
     def capture_level(self):
-        """Live level while recording (~50ms RMS -> 0..1)."""
+        """Live level while recording (about 50 ms RMS, scaled to 0..1)."""
         fr = getattr(self, "_cap_frames", None)
         if not fr:
             return 0.0
@@ -61,11 +76,11 @@ class BridgeCaptureMixin:
             return False
 
     def capture_meter(self):
-        """Get the live level + whether recording in one call."""
+        """Live level and recording state in one call."""
         return {"lvl": self.capture_level(), "active": self.capture_active()}
 
     def capture_stop(self):
-        """Stop recording -> analyze_timbre capture -> hot-swap the current instrument."""
+        """Stop recording, capture the timbre and hot-swap the current instrument."""
         import numpy as np
 
         try:
@@ -85,13 +100,13 @@ class BridgeCaptureMixin:
                 pass
             return {
                 "ok": False,
-                "msg": f"Silent input — '{dev}' gave no signal. "
+                "msg": f"Silent input: '{dev}' gave no signal. "
                 f"Pick your real mic: System Settings → Sound → Input.",
             }
         return self._capture_audio(y, 44100, name="capture")
 
     def separate_stems(self, path):
-        """Separate instruments from a song: Demucs htdemucs_6s on the first 30 s on CPU; silent stems are not returned."""
+        """Separate instruments from a song with Demucs htdemucs_6s (first 30 s, CPU). Silent stems are dropped."""
         import tempfile
 
         import numpy as np
@@ -156,9 +171,9 @@ class BridgeCaptureMixin:
 
     @staticmethod
     def _tone_path(name):
-        """User tone name → path inside USER_TONES, or None if the name would escape the
-        directory (``../x``, absolute paths). Names come from the UI, but the filesystem
-        boundary is enforced here so no caller can delete or load outside the tone folder."""
+        """User tone name -> path inside USER_TONES, or None if the name would escape the
+        directory (``../x``, absolute paths). Names come from the UI; checking here keeps
+        every caller from loading or deleting outside the tone folder."""
         from .bridge import USER_TONES
 
         nm = str(name or "")
@@ -190,7 +205,6 @@ class BridgeCaptureMixin:
         import warnings
 
         import numpy as np
-        import soundfile as sf
 
         from analysis.io import trim_silence
         from analysis.timbre import analyze_timbre
@@ -203,18 +217,18 @@ class BridgeCaptureMixin:
         y = np.asarray(y, np.float32)
         if keep_raw:
             try:
-                sf.write(str(USER_TONES / "_last_take_raw.wav"), y, sr)
+                _publish_take(USER_TONES / "_last_take_raw.wav", y, sr)
             except Exception:
                 pass
         y = trim_silence(y, sr)
         if len(y) < int(0.4 * sr):
-            return {"ok": False, "msg": "Too short — hold a steady note for 1s+"}
+            return {"ok": False, "msg": "Too short. Hold a steady note for at least 1 s."}
         if not tex and gate > 0:
             from analysis.denoise import spectral_gate
 
             y = spectral_gate(y, sr, strength=float(gate))
         try:
-            sf.write(str(USER_TONES / "_last_take_gated.wav"), y, sr)
+            _publish_take(USER_TONES / "_last_take_gated.wav", y, sr)
         except Exception:
             pass
         if tex and f0_hint is None:
@@ -240,7 +254,7 @@ class BridgeCaptureMixin:
         if not (np.isfinite(snap.get("f0_ref", 0)) and snap["f0_ref"] > 0):
             return {
                 "ok": False,
-                "msg": "No stable pitch — hum or sing a held note (a moving melody is fine, just hold one note somewhere)",
+                "msg": "No stable pitch. Hum or sing a held note; a moving melody works if one note is held somewhere.",
             }
         meta = snap.get("meta", {}) or {}
         warn = None
@@ -252,11 +266,11 @@ class BridgeCaptureMixin:
                 if vr >= 0.85:
                     return {
                         "ok": False,
-                        "msg": "Sounds like several notes at once — use ♫ From a song to pull out one instrument",
+                        "msg": "Sounds like several notes at once. Use ♫ From a song to pull out one instrument.",
                     }
                 return {
                     "ok": False,
-                    "msg": "No steady note to capture — hum or hold a single pitch for ~1 second (or turn on Texture mode)",
+                    "msg": "No steady note to capture. Hum or hold a single pitch for about 1 second, or turn on Texture mode.",
                 }
             if cv > 0.09:
                 warn = "Tip: hold a steadier note for a cleaner capture"
@@ -349,7 +363,7 @@ class BridgeCaptureMixin:
     def refine_capture(
         self, f0_hint=None, lo_hz=None, hi_hz=None, t0=None, t1=None, denoise="auto"
     ):
-        """Refine the latest capture."""
+        """Re-capture the latest raw take with a band-pass, time selection, pitch hint or denoise setting."""
         import numpy as np
         import soundfile as sf
 
@@ -376,7 +390,7 @@ class BridgeCaptureMixin:
             a = int(max(0.0, float(t0 or 0.0)) * sr)
             b = int(float(t1) * sr) if t1 else len(y)
             if b - a < int(0.35 * sr):
-                return {"ok": False, "msg": "Selection too short — drag a longer span"}
+                return {"ok": False, "msg": "Selection too short. Drag a longer span."}
             y = y[a:b]
         gate = {"off": 0.0, "auto": 1.0, "strong": 1.6}.get(str(denoise), 1.0)
         return self._capture_audio(
@@ -412,7 +426,7 @@ class BridgeCaptureMixin:
         )
 
     def list_tones(self):
-        """Default timbre + user-saved timbres."""
+        """Default timbre plus user-saved tones."""
         from .bridge import USER_TONES
 
         out = [
@@ -495,7 +509,7 @@ class BridgeCaptureMixin:
         return {"state": job["state"], "name": job["name"], "result": job["result"]}
 
     def load_tone(self, name):
-        """Load a timbre from the library -> hot swap."""
+        """Load a tone from the library and hot-swap it."""
         import numpy as np
 
         from snapshot import load_snapshot

@@ -1,4 +1,4 @@
-"""Minimal behavior library player — numpy + scipy only, no torch.
+"""Minimal behavior library player. Needs only numpy and scipy (no torch).
 
 Usage:
     python tools/behavior_player.py checkpoints/urmp_vn_trajectories.npz -o demo.wav
@@ -80,8 +80,8 @@ def play(score, library, crossfade_ms=20.0, pitch_glide=True,
     Returns:
         f0_hz: numpy array, shape (T,)
         loud_z: numpy array, shape (T,)
-        bright: numpy array, shape (T,) — log2 spectral centroid residual
-        noise: numpy array, shape (T,) — log10 spectral flatness residual
+        bright: numpy array, shape (T,), log2 spectral centroid residual
+        noise: numpy array, shape (T,), log10 spectral flatness residual
     """
     cf = max(1, int(crossfade_ms / 1000.0 * FPS))
     segs_f0, segs_loud = [], []

@@ -1,9 +1,15 @@
-"""E4: new default parameters vs the paper's default parameters.
+"""Compare the UI render defaults with the defaults used in the paper.
 
 Paper defaults: concat_lambda=0, contiguity=0
-New defaults:   concat_lambda=1, contiguity=1 (UI_RENDER_DEFAULTS)
+New defaults:   concat_lambda=1, contiguity=1 (UI_RENDER_DEFAULTS in neural/neural_take.py)
 
-Runs the objective parts of the four evidence chains (control fidelity, paired counterfactual) to confirm there is no degradation.
+Reruns two objective checks from tools/eval_quill.py, controllability and
+the paired counterfactual, on the violin library. PASS if the new paired
+median ratio stays within 20% of the paper value.
+
+Writes checkpoints/eval/new_defaults_comparison.json.
+
+Run: python tools/eval_new_defaults.py
 """
 
 import json
@@ -174,7 +180,7 @@ def main():
     }
 
     results = {}
-    print("=== E4: New default vs paper default ===\n")
+    print("=== New defaults vs paper defaults ===\n")
     for label, cfg in configs.items():
         print(f"--- {label} (λ={cfg['concat_lambda']}, contig={cfg['contiguity']}) ---")
         ctrl = run_controllability(nn, **cfg, label=label)

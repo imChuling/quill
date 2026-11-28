@@ -1,10 +1,12 @@
-"""Figures for the LBD: read eval_results.json and generate editable vector figures.
+"""Figures for the ISMIR 2026 Late-Breaking Demo paper, as editable vector files.
+
+Reads checkpoints/eval/eval_results.json and writes to docs/figures/:
 
   fig_datacurve.pdf   data efficiency curve (library size -> contrast)
   fig_decoupling.pdf/.svg  behaviour × timbre source attribution ratios
   fig_pipeline.pdf    system pipeline schematic
 
-Run: PATH="/Library/TeX/texbin:$PATH" conda run -n mt python tools/make_figures.py
+Run: python tools/make_figures.py   (needs the SciencePlots package)
 """
 
 import json
@@ -26,7 +28,7 @@ EVAL = QUILL / "checkpoints" / "eval"
 OUT = QUILL / "docs" / "figures"
 PAPER_OUT = QUILL / "docs" / "ismir_lbd_2026"
 
-# ---- SciencePlots + IEEE + LaTeX rendering ---- #
+# ---- SciencePlots IEEE style, with LaTeX text rendering off ---- #
 plt.style.use(["science", "ieee"])
 
 # Preserve labels as editable text in SVG and embed TrueType fonts in PDF.
@@ -57,7 +59,7 @@ INST_LABEL = {"vi": "violin", "gu": "guitar", "tr": "trumpet"}
 
 
 def export_figure(fig, stem, paper=False):
-    """Export preview plus editable vectors, including the paper-local copy."""
+    """Export a PNG preview and editable PDF/SVG. With paper=True, also copy them to PAPER_OUT."""
     OUT.mkdir(parents=True, exist_ok=True)
     PAPER_OUT.mkdir(parents=True, exist_ok=True)
     for suffix in ("pdf", "svg", "png"):

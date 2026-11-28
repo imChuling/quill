@@ -1,8 +1,8 @@
-"""DDSP multi-note generalisation training: learn the (f0, loudness) -> timbre mapping for one clean-sourced instrument.
+"""Multi-note DDSP training: learn the (f0, loudness) -> timbre mapping for one cleanly recorded instrument.
 
-Input is several notes of the same instrument (electric bass / clean electric guitar / acoustic guitar); the output is a neural timbre that can be driven by
-the articulation layer's ControlFrame across the range; distortion etc. is left to downstream FX. Features are cached to .npz to avoid rerunning
-PESTO.
+Input is several notes of one instrument (electric bass, clean electric guitar, acoustic guitar). The output is a neural
+timbre that the articulation layer's ControlFrame can drive across the range. Distortion and similar effects are left to
+downstream FX. Features are cached to .npz so PESTO runs only once.
 
   python -W ignore -m neural.train_ddsp --glob "<dir>/*.wav" --name electric_bass --steps 4000
 """
@@ -24,7 +24,7 @@ from neural.ddsp import DDSP, HOP, SR, extract_features, multiscale_spectral_los
 
 
 def _trim_silence(y, sr, thresh_db=-40.0, pad_s=0.03):
-    """Trim leading/trailing silence/low-energy segments (silent frames would teach the DDSP noise branch the noise floor)."""
+    """Trim leading and trailing low-energy audio (silent frames would teach the DDSP noise branch the noise floor)."""
     y = np.asarray(y, dtype=np.float32)
     e = np.abs(y)
     pk = float(e.max())
@@ -39,7 +39,7 @@ def _trim_silence(y, sr, thresh_db=-40.0, pad_s=0.03):
 
 
 def build_dataset(files, sr_in=44100, cache=None, min_s=0.9, verbose=True, trim=True):
-    """[(f0[1,T,1], loud[1,T,1], audio[1,T*HOP])], whole and variable length; randomly cropped for augmentation during training."""
+    """[(f0[1,T,1], loud[1,T,1], audio[1,T*HOP])], one whole note each, variable length. Training crops them at random."""
     if cache and Path(cache).exists():
         d = np.load(cache)
         n = int(d["n"])
@@ -76,7 +76,7 @@ def build_dataset(files, sr_in=44100, cache=None, min_s=0.9, verbose=True, trim=
 
 
 def _crop_batch(data, idx, Tc, rng, device, rand=True):
-    """Randomly crop a Tc-frame window from a batch of notes (augmentation: each step sees a different segment)."""
+    """Randomly crop a Tc-frame window from each note in a batch, so each step sees a different segment."""
     f0s, los, aus = [], [], []
     for i in idx:
         f0, lo, au = data[i]
@@ -149,7 +149,7 @@ def train(
             if vl < best_val:  # early stopping: keep the weights with the best val
                 best_val = vl
                 best_state = copy.deepcopy({k: v.cpu() for k, v in model.state_dict().items()})
-                if ckpt_path:  # checkpoint: training can resume even if killed
+                if ckpt_path:  # lets training resume if the process is killed
                     torch.save(best_state, ckpt_path)
             if verbose:
                 print(
@@ -185,7 +185,7 @@ def main(argv=None):
     Path(ckpt).unlink(missing_ok=True)
     dev = next(model.parameters()).device
     Path(args.out).mkdir(parents=True, exist_ok=True)
-    # reconstruct 3 held-out notes in full (generalisation check)
+    # reconstruct 3 held-out notes in full (generalization check)
     with torch.no_grad():
         for j, i in enumerate(vi[:3]):
             f0, lo, au = data[i]

@@ -1,4 +1,4 @@
-"""Cross-pitch timbre fidelity evaluation: FR-13 (hard metric for timbre fidelity).
+"""Cross-pitch timbre fidelity evaluation.
 
 Quantitative evidence for the core claim: **Quill's formant-preserving resynthesis is more faithful to the real instrument than naive sampler
 transposition far from the reference pitch.** Method:
@@ -6,10 +6,10 @@ transposition far from the reference pitch.** Method:
   Build a TimbreSnapshot from a real recording at pitch A -> resynthesise to pitch B
     Quill   : formant-preserving additive resynthesis (render_offline / synth.render)
     Sampler : librosa.effects.pitch_shift (phase-vocoder transposition, no formant correction) = typical sampler baseline
-  Each is compared with the **real recording at pitch B** by spectral-envelope distance (L1 of the mean log magnitude spectrum over the steady segment, robust to timing).
+  Each is compared with the **real recording at pitch B** by spectral-envelope distance (L1 of the mean log magnitude spectrum over the steady segment, insensitive to timing).
   Quill distance < Sampler distance = formant preservation is more faithful (especially for formant instruments).
 
-Input is a set of (pitch_midi, audio) multi-pitch samples of the same instrument; currently supports the user's voice at three pitches / IDMT guitar /
+Input is a set of (pitch_midi, audio) multi-pitch samples of the same instrument; currently supports a voice at three pitches / IDMT guitar /
 NSynth (once downloaded).
 """
 
@@ -31,7 +31,7 @@ SR = 44100
 
 
 # --------------------------------------------------------------------------- #
-# Spectral-envelope distance (L1 of the mean log magnitude spectrum over the steady segment, robust to phase/timing)
+# Spectral-envelope distance (L1 of the mean log magnitude spectrum over the steady segment, insensitive to phase/timing)
 # --------------------------------------------------------------------------- #
 def _steady_logspec(y, sr=SR, n_fft=2048, fmax=8000.0):
     seg = y[len(y) // 5 : -len(y) // 5] if len(y) > 10 else y
@@ -135,7 +135,7 @@ def _report(rows, name):
 # Data sources
 # --------------------------------------------------------------------------- #
 def voice_samples():
-    """User's voice at three pitches (strong formants -> Quill's advantage should be clear)."""
+    """A voice recorded at three pitches (strong formants -> Quill's advantage should be clear)."""
     base = Path(__file__).resolve().parents[1] / "assets" / "recordings" / "tones"
     out = []
     midi = {"low": 50, "mid": 60, "high": 69}  # estimated register (only as a reference order; true f0 comes from analyze)
@@ -213,7 +213,7 @@ def tinysol_groups(root, technique="ord", dynamics="mf", max_pitch=9, min_pitch=
 
     Real layout <Family>/<Instrument>/<technique>/<Instr-tech-Pitch-Dyn-...>.wav
     (e.g. Brass/Bass_Tuba/ordinario/BTb-ord-F#1-pp-N-N.wav). Family/Instrument are taken from
-    the 4th/3rd path segments from the end (robust to nested root directories); the file name is parsed for tech/pitch/dyn, fixed to
+    the 4th/3rd path segments from the end (so nested root directories still work); the file name is parsed for tech/pitch/dyn, fixed to
     ordinario + a single dynamics level to keep the timbre consistent.
     """
     import glob

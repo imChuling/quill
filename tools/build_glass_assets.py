@@ -1,12 +1,15 @@
-"""Glass two-asset build (traceable): 13 studio wav clips -> concatenation -> style library.
+"""Build the two rubbed-glass assets from 13 studio wav clips.
 
-Run: conda run -n mt python tools/build_glass_assets.py
+The clips are concatenated into one performance file, and a style library is
+extracted from it. A manifest records where each clip sits in the timeline.
+
+Run: python tools/build_glass_assets.py
 Outputs:
   assets/glass/glass_perf_studio.wav        concatenated audio (0.5s silence between clips)
   assets/glass/glass_concat_manifest.json   per-file timeline (provenance)
   checkpoints/glass_style.npz               24-note style library
 
-Timbre model training (the same set of files):
+The timbre model is trained on the same files:
   python -W ignore -m neural.train_ddsp --glob "assets/glass/timbre_train/*.wav" \
       --name glass --steps 6000 --out assets/glass/tracer2
 """

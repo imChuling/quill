@@ -1,4 +1,4 @@
-"""Additive resynthesis unit tests: stage 1 Day3 acceptance: analysis->resynthesis round-trip error + no aliasing."""
+"""Additive resynthesis unit tests: analysis->resynthesis round-trip error + no aliasing."""
 
 import numpy as np
 

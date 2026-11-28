@@ -338,11 +338,11 @@ class TestGlideTo:
         assert v._gain_to is not None
 
 
-# ===== D2: sample-accurate ADSR transition times =====
+# ===== sample-accurate ADSR transition times =====
 
 
 class TestADSRSamplePrecision:
-    """D2: the four stage-transition times and levels are exact to the sample."""
+    """The four ADSR stage-transition times and levels are exact to the sample."""
 
     def test_attack_exact_sample_count(self):
         v = Voice(K, SR)
@@ -389,7 +389,7 @@ class TestADSRSamplePrecision:
 
 
 class TestStealTiming:
-    """D2: voice stealing decays to 0 within steal_ms."""
+    """Voice stealing decays to 0 within steal_ms."""
 
     def test_steal_3ms(self):
         v = Voice(K, SR)
@@ -412,11 +412,11 @@ class TestStealTiming:
         assert v.stage == _DONE
 
 
-# ===== D2: exact glide in the log domain =====
+# ===== exact glide in the log domain =====
 
 
 class TestGlidePrecision:
-    """D2: end points and midpoint of the log-domain glide curve are exact."""
+    """End points and midpoint of the log-domain glide curve are exact."""
 
     def test_glide_geometric_midpoint(self):
         v = Voice(K, SR)
@@ -448,11 +448,11 @@ class TestGlidePrecision:
         assert v._glide_f0(1000) == pytest.approx(880.0)
 
 
-# ===== D2: legato/slide phase continuity =====
+# ===== legato/slide phase continuity =====
 
 
 class TestLegatoPhaseContinuity:
-    """D2: legato/slide do not reset the phase."""
+    """Legato/slide do not reset the phase."""
 
     def test_legato_preserves_phase(self):
         v = Voice(K, SR)
@@ -485,11 +485,11 @@ class TestLegatoPhaseContinuity:
         assert v.env == pytest.approx(env_before)
 
 
-# ===== D2: gain_k without jumps along the glide =====
+# ===== gain_k without jumps along the glide =====
 
 
 class TestGainCrossfade:
-    """D2: gain_k interpolates along the glide without jumps."""
+    """gain_k interpolates along the glide without jumps."""
 
     def test_gain_transitions_smoothly(self):
         v = Voice(K, SR)

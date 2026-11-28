@@ -1,10 +1,13 @@
-"""Batch-extract per-note behaviour trajectories from GuitarSet solo_mic and produce a training set .npz.
+"""Extract per-note behaviour trajectories from the GuitarSet solo mic recordings.
 
-Output: datasets/guitarset_trajectories.npz
-  - features: (N, F) float32 — per-note feature vector
-  - trajectories: (N, 4, 48) float32 — pitch/energy/brightness/noise trajectories
-  - confidence: (N, 4) float32 — confidence of each trajectory
-  - meta: json string — track_id, note_idx, pitch_hz, duration, etc.
+Reads GuitarSet through mirdata under $QUILL_DATASETS.
+Output: $QUILL_DATASETS/guitarset_trajectories.npz
+  - features: (N, F) float32, per-note feature vector
+  - trajectories: (N, 4, 48) float32, pitch/energy/brightness/noise trajectories
+  - confidence: (N, 4) float32, confidence of each trajectory
+  - meta: json string with track_id, note_idx, pitch_hz, duration, etc.
+
+Run: python tools/extract_guitarset_trajectories.py
 """
 
 import os

@@ -1,7 +1,7 @@
 """The rules in tools/extract_trajectories_urmp.py must reproduce the shipped URMP
 libraries exactly: articulation labels, phrase flags, gap symmetry, duration filter.
 
-This is the evidence that the restored script is the one that built the libraries.
+This shows the script matches the one that built the libraries.
 Needs the (non-redistributed) library files; skipped when they are absent.
 """
 

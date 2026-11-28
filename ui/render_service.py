@@ -1,21 +1,18 @@
-"""Render service: FastAPI implementation of the take_schema_v1 contract.
+"""Render service: a local FastAPI backend that captures and renders takes over HTTP.
 
-HTTP render backend; runs locally:
-
-  GET  /status                 version/available timbres/behaviour sources
-  POST /capture                one recording -> timbre snapshot + behaviour library (two assets)
+  GET  /status                 version, available timbres and behavior sources
+  POST /capture                one recording -> timbre snapshot + behavior library (two assets)
   GET  /assets                 list of captured assets
-  POST /render                 notes+bpm+title(+timbre/behavior/synth_params) -> synchronous render -> take_id
-  GET  /takes/{id}             take metadata
+  POST /render                 notes + bpm + title (+ timbre/behavior/synth_params) -> synchronous render -> take_id
+  GET  /takes/{id}             take metadata (JSON, see ui/take_store.py)
   GET  /takes/{id}/audio.wav   WAV bytes
 
-Rendering uses the neural path (ConditionedNN retrieval + DDSP timbre) and does not depend on the real-time engine; capture timbres use the offline L0 engine.
-POST /render completes synchronously (seconds for a short region) and returns state=ready, so a stateless container has no background threads or polling
-races. NeuralTake's voice cache and the L0 engine cache are shared across requests, and all rendering happens under _render_lock.
-CORS is controlled by the QUILL_ALLOWED_ORIGINS environment variable (default *).
+Rendering uses the neural path (ConditionedNN retrieval + DDSP timbre), not the real-time engine; captured tones use the
+offline spectral engine. POST /render finishes synchronously (seconds for a short region) and returns state=ready, so
+there are no background threads or polling races. NeuralTake's voice cache and the engine cache are shared across
+requests, and all rendering runs under _render_lock. QUILL_ALLOWED_ORIGINS sets CORS (default *).
 
-Local run: uvicorn ui.render_service:app --port 8726
-(set QUILL_WEB_DIR to a directory with an index.html to serve a page from the same origin)
+Run locally: uvicorn ui.render_service:app --port 8726 (QUILL_WEB_DIR can point to a static page to serve from the same origin)
 """
 
 from __future__ import annotations
@@ -37,7 +34,7 @@ from fastapi import FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from fastapi.responses import FileResponse  # noqa: E402
 
-from neural.neural_take import (  # noqa: E402  same timbre table/renderer as the desktop version
+from neural.neural_take import (  # noqa: E402  same timbre table and renderer as the desktop app
     DISTILLED_BEHAVIORS,
     INSTRUMENTS,
     UI_RENDER_DEFAULTS,
@@ -50,22 +47,22 @@ from ui.take_store import TakeStore  # noqa: E402  on-disk take store
 TAKES_DIR = Path(os.environ.get("QUILL_TAKES_DIR", "/tmp/quill_takes"))
 ASSETS = Path(os.environ.get("QUILL_ASSETS_DIR", "/tmp/quill_assets"))
 TONES_DIR, BEHS_DIR = ASSETS / "tones", ASSETS / "behaviors"
-VERSION = "render-service/2.1"
+VERSION = "render-service/2.3"
 
 # ---- Render/input contract constants ----
 SR_OUT = 16000  # DDSP output sample rate
-TAIL_S = 0.05  # tail kept after the last note: musicDurationTicks written back to the DAW is derived from it, so it must hug the timeline
+TAIL_S = 0.05  # tail after the last note; kept short because the DAW derives musicDurationTicks from the take length
 MAX_RENDER_S = 120.0  # timeline cap per render
 MAX_UPLOAD_BYTES = 30_000_000  # upload cap per /capture
 CAPTURE_MIN_S, CAPTURE_MAX_S = 1.0, 90.0
-BEH_CACHE_MAX = 8  # behaviour library LRU cap (container memory is limited)
-MAX_STORED_TONES = int(os.environ.get("QUILL_MAX_ASSETS", "60"))  # cap on the total number of assets
+BEH_CACHE_MAX = 8  # behavior library LRU cap (bounds memory)
+MAX_STORED_TONES = int(os.environ.get("QUILL_MAX_ASSETS", "60"))  # cap on stored assets per kind
 
 
 def _persist(warnings: list | None = None):
-    """Explicit Modal Volume commit (no-op when running locally).
+    """Commit the Modal Volume named by QUILL_VOLUME_NAME (no-op when unset, as in local runs).
 
-    Failures must be visible: silently swallowing them would let /capture return ok while the asset vanishes in the next container.
+    Failures are reported as warnings; otherwise /capture could return ok for an asset that was never persisted.
     """
     if not os.environ.get("QUILL_VOLUME_NAME"):
         return
@@ -81,7 +78,7 @@ def _persist(warnings: list | None = None):
 
 
 def _evict_assets(warnings: list | None = None):
-    """Evict the oldest assets in the asset directory by mtime, preventing unbounded growth of the persistent volume (/capture has no auth)."""
+    """Delete the oldest assets by mtime so storage stays bounded (/capture has no auth)."""
     for d in (TONES_DIR, BEHS_DIR):
         if not d.is_dir():
             continue
@@ -95,31 +92,31 @@ def _evict_assets(warnings: list | None = None):
                 pass
 
 
-# only these knobs act on rendering; any key not listed is dropped.
-#   noise->DDSP noise side  master->output gain  reverb->algorithmic reverb
-#   brightness->spectral tilt  artint->traj_gain (trajectory strength)
-#   vibmodel->vibrato source (≥0.5 uses the learned vibrato model, otherwise retrieval)  randomness->vibrato randomness
-#   timing->expressive timing strength  continuity->concatenation-cost reranking λ
+# Only these knobs affect rendering; other keys are dropped.
+#   noise: DDSP noise level  master: output gain  reverb: algorithmic reverb
+#   brightness: spectral tilt  artint: traj_gain (trajectory strength)
+#   vibmodel: vibrato source (≥0.5 uses the learned vibrato model, else retrieval)  randomness: vibrato randomness
+#   timing: expressive timing strength  continuity: concatenation-cost reranking λ
 SYNTH_KEYS = {
     "noise", "master", "reverb", "brightness", "artint",
     "vibmodel", "randomness", "timing", "continuity",
 }
-DISTILLED_NAME = "mididdsp_distilled"  # key in neural_take; the external contract still calls it "distilled"
+DISTILLED_NAME = "mididdsp_distilled"  # key in neural_take; the HTTP API calls it "distilled"
 _render_lock = threading.Lock()  # NeuralTake's voice cache is not thread-safe
 
 
 def _render_tone_l0(notes: list, eng):
-    """Capture timbre -> offline rendering with the L0 engine (the same chain as the desktop version).
+    """Captured tone -> offline render with the spectral engine (same chain as the desktop app).
 
-    Engine events carry absolute time, so the timeline is preserved by construction; slide/legato keep the desktop semantics.
+    Engine events carry absolute times, so the timeline is preserved; slide and legato behave as on the desktop.
     """
     import io as _io
 
     import soundfile as sf
 
-    evs = _GI.notes_to_events(notes)  # same function as the desktop piano roll: velocity -> slide speed, strum staggering
+    evs = _GI.notes_to_events(notes)  # same function as the desktop piano roll (velocity -> slide speed, strum stagger)
     dur = max(t for t, kind, *_ in evs if kind == "off") + 0.5
-    with _render_lock:  # the cached engine is shared across requests, same lock
+    with _render_lock:  # the cached engine is shared across requests
         y = np.asarray(eng.render_offline(evs, dur), np.float32)
     peak = float(np.max(np.abs(y))) if y.size else 0.0
     if peak > 0:
@@ -141,23 +138,23 @@ def _render_audio(
 
     Returns (wav_bytes, peak_dbfs, duration_s).
 
-    Chord/overlap monophonisation, phrase splitting, timeline placement, edge fades and post-processing all happen in
-    NeuralTake.render (the same function as the desktop version); this layer only resolves names and maps knobs.
+    Monophonic reduction, phrase splitting, timeline placement, edge fades and post-processing happen in
+    NeuralTake.render (shared with the desktop app); this layer only resolves names and maps knobs.
     behavior values:
-      built-in timbre name   that timbre's trajectory library (cross-instrument transfer, e.g. violin timbre × guitar behaviour)
-      "beh:<id>"     behaviour library obtained from /capture
-      "distilled"    distilled residual student model (MIDI-DDSP teacher -> Quill behaviour residual)
+      built-in timbre name   that timbre's trajectory library (cross-instrument transfer, e.g. violin timbre × guitar behavior)
+      "beh:<id>"     behavior library from /capture
+      "distilled"    distilled residual student (MIDI-DDSP teacher -> Quill behavior residual)
     """
     import soundfile as sf
 
     sp = synth_params or {}
     if timbre.startswith("tone:"):
         eng = _l0_engine(timbre[5:])
-        if "noise" in sp and not eng._texture:  # the Air/Noise knob also acts on capture timbres (consistent with the desktop)
+        if "noise" in sp and not eng._texture:  # the Air/Noise knob also applies to captured tones, as on the desktop
             eng.instrument.noise_level = float(sp["noise"])
         if not behavior:
-            return _render_tone_l0(notes, eng)  # no behaviour library: event path
-        timbre = eng  # capture timbre × behaviour library: L0 control-driven (same path as the desktop)
+            return _render_tone_l0(notes, eng)  # no behavior library: event path
+        timbre = eng  # captured tone × behavior library: control-driven spectral synth (as on the desktop)
     if behavior == "distilled":
         behav = DISTILLED_NAME
     elif behavior and behavior.startswith("beh:"):
@@ -171,7 +168,7 @@ def _render_audio(
             instrument=timbre,
             behavior=behav,
             noise_gain=float(sp.get("noise", 0.6)),
-            # INTENSITY knob -> traj_gain: strength of the retrieved trajectory (0.3 subdued ... 2.0 exaggerated)
+            # INTENSITY knob -> traj_gain: retrieved trajectory strength (0.3 subdued to 2.0 exaggerated)
             traj_gain=0.3 + float(sp.get("artint", 0.41)) * 1.7,
             vibrato_source="model" if float(sp.get("vibmodel", 0.0)) >= 0.5 else "retrieval",
             randomness=float(sp.get("randomness", 0.3)),
@@ -191,11 +188,11 @@ def _render_audio(
 
 _beh_cache: collections.OrderedDict[str, object] = collections.OrderedDict()
 _l0_cache: dict = {}
-_GI = GestureInterpreter()  # single semantic source for piano-roll/DAW notes -> engine events (same class as the desktop)
+_GI = GestureInterpreter()  # converts piano-roll/DAW notes to engine events (same class as the desktop app)
 
 
 def _l0_engine(tone_id: str):
-    """captured tone -> offline L0 engine (control-driven), one cached by file mtime."""
+    """Captured tone -> offline spectral engine; caches one, keyed by file mtime."""
     from runtime.engine import engine_from_snapshot_file
     from snapshot import load_snapshot
 
@@ -208,12 +205,12 @@ def _l0_engine(tone_id: str):
         _l0_cache[key] = engine_from_snapshot_file(
             str(p), eval_mode=True, noise_level=0.6 if tex else float(meta.get("noise_level") or 0.02)
         )
-        _l0_cache[key]._texture = tex  # the noise layer of texture timbres is not overridden by the Air/Noise knob (consistent with the desktop)
+        _l0_cache[key]._texture = tex  # the Air/Noise knob leaves texture tones' noise layer alone, as on the desktop
     return _l0_cache[key]
 
 
 def _load_behavior_nn(beh_id: str):
-    """captured behavior npz -> ConditionedNN (LRU cache, container memory is limited)."""
+    """Captured behavior npz -> ConditionedNN (LRU cache to bound memory)."""
     if beh_id in _beh_cache:
         _beh_cache.move_to_end(beh_id)
         return _beh_cache[beh_id]
@@ -238,7 +235,7 @@ def _slug(name: str, blob: bytes) -> str:
 
 
 def _decode_audio(blob: bytes):
-    """Any common format -> mono float32. Writes a temp file so the ffmpeg backend works properly."""
+    """Any common format -> mono float32. Goes through a temp file so the ffmpeg backend can read it."""
     import tempfile
 
     import librosa
@@ -310,7 +307,7 @@ _takes = TakeStore(TAKES_DIR)
 
 @app.middleware("http")
 async def _no_cache_html(request: Request, call_next):
-    """Disable caching for the entry HTML so browsers do not keep the old page after a redeploy; static assets are cached as usual."""
+    """Disable caching for the entry HTML so browsers pick up a new page after an update; static assets cache as usual."""
     resp = await call_next(request)
     if request.url.path in ("/", "/index.html"):
         resp.headers["Cache-Control"] = "no-cache"
@@ -328,13 +325,13 @@ def status():
         "version": VERSION,
         "engine": "neural-ddsp",
         "timbres": builtin,
-        "behaviors": behaviors,  # timbre name = that timbre's trajectory library; "distilled" = distilled student model
+        "behaviors": behaviors,  # timbre name: that timbre's trajectory library; "distilled": distilled student model
     }
 
 
 @app.post("/capture")
 async def capture(request: Request, name: str = "capture"):
-    """One recording -> two assets: timbre snapshot (tone) + articulation style library (behavior)."""
+    """One recording -> two assets: a timbre snapshot (tone) and an articulation style library (behavior)."""
     blob = await request.body()
     if not blob or len(blob) < 1000:
         raise HTTPException(400, "empty audio")
@@ -433,7 +430,7 @@ def assets():
                 )
             except Exception:
                 continue
-    # the distilled behaviour student sits alongside captured behaviour libraries and can be swapped in directly for comparison
+    # list the distilled student next to captured libraries so it can be compared directly
     if DISTILLED_BEHAVIORS[DISTILLED_NAME].exists():
         behs.insert(
             0, {"id": "distilled", "name": "MIDI-DDSP distilled", "n_notes": 0, "kind": "model"}
@@ -443,7 +440,7 @@ def assets():
 
 @app.post("/render")
 def render(body: dict):
-    """notes + timbre + behavior → staged take, rendered synchronously."""
+    """notes + timbre + behavior -> staged take, rendered synchronously."""
     _reload_vol()
     notes = body.get("notes") or []
     bpm = float(body.get("bpm", 120.0))
@@ -485,7 +482,7 @@ def render(body: dict):
             end = max(end, s + ln)
     except HTTPException:
         raise
-    except (KeyError, TypeError, ValueError) as e:  # missing fields/wrong types are 400, not 500
+    except (KeyError, TypeError, ValueError) as e:  # missing fields or wrong types are 400, not 500
         raise HTTPException(400, f"malformed notes: {str(e)[:50]}") from None
     if end > MAX_RENDER_S:
         raise HTTPException(400, f">{MAX_RENDER_S:.0f}s")
@@ -502,6 +499,7 @@ def render(body: dict):
             "len": float(n["len"]),
             "vel": int(n.get("vel", 100)),
             "art": str(n.get("art", "pluck")),
+            **({"legato": True} if n.get("legato") is True and n.get("art") == "vibrato" else {}),
         }
         for n in notes
     ]
@@ -522,9 +520,9 @@ def render(body: dict):
             "atlas": None,
             "source_region": None,
         },
-        # knobs affect the audio but are not in the other fields, so they must be part of the take identity, otherwise after changing a knob
-        # a rerender would wrongly hit the idempotent cache and return the old audio (the knob would seem to "do nothing").
-        variant=json.dumps(synth_params, sort_keys=True, separators=(",", ":")),
+        # Knobs affect the audio, so they are part of the take identity; otherwise a rerender after a knob change
+        # would return the cached audio.
+        variant=json.dumps([VERSION, synth_params], sort_keys=True, separators=(",", ":")),
     )
     if take["audio"]["state"] == "ready":  # idempotent hit
         return {"ok": True, "take_id": take["take_id"], "state": "ready"}
@@ -536,8 +534,8 @@ def render(body: dict):
         _takes.fail(take["take_id"], str(e))
         raise HTTPException(500, f"render_failed: {str(e)[:60]}") from None
     _takes.attach_audio(take["take_id"], wav, peak_db)
-    # duration_s becomes the real timeline length after phrase placement; the DAW side derives musicDurationTicks from it,
-    # so it matches the source region's rhythm exactly and is not stretched.
+    # duration_s becomes the rendered timeline length after phrase placement. The DAW derives musicDurationTicks from it,
+    # so the take lines up with the source region without stretching.
     _takes.set_duration(take["take_id"], audio_s)
     return {"ok": True, "take_id": take["take_id"], "state": "ready"}
 
@@ -548,7 +546,7 @@ def takes_list():
 
 
 def _valid_tid(tid: str) -> bool:
-    """take_id is a content hash tk_+12hex; validate the format before path joining (defence in depth)."""
+    """take_id is a content hash (tk_ + 12 hex digits); check the format before building a path."""
     import re
 
     return bool(re.fullmatch(r"tk_[0-9a-f]{12}", tid))
@@ -572,8 +570,8 @@ def take_audio(tid: str):
     return FileResponse(_takes.wav_path(tid), media_type="audio/wav")
 
 
-# ---- Optional same-origin hosting of a web page (QUILL_WEB_DIR points to its directory) ----
-# the mount is registered after the routes, so /status and other APIs match first; page and API share an origin -> zero CORS.
+# ---- Optionally serve a static page from the same origin (QUILL_WEB_DIR) ----
+# Mounted after the routes so /status and the other APIs match first. Page and API share an origin, so CORS is not needed.
 _web = os.environ.get("QUILL_WEB_DIR", "")
 if _web and Path(_web).is_dir():
     from fastapi.staticfiles import StaticFiles

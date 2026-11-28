@@ -7,6 +7,7 @@ built with fake bridge and window objects.
 import sys
 import types
 from pathlib import Path
+from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -46,6 +47,33 @@ def _api():
     a = Api.__new__(Api)
     a.bridge, a.main_window, a.capture_window = _Bridge(), _Win(), None
     return a
+
+
+def test_desktop_playback_and_export_use_same_render_settings(monkeypatch, tmp_path):
+    import numpy as np
+
+    from neural.neural_take import UI_RENDER_DEFAULTS
+    from ui.bridge import QuillBridge
+
+    a = _api()
+    a.bridge = QuillBridge()
+    voice = Mock()
+    voice.render.return_value = np.full(64, 0.2, dtype=np.float32), 16000
+    monkeypatch.setattr(a.bridge, "_neural", lambda: voice)
+    monkeypatch.setitem(sys.modules, "sounddevice", types.SimpleNamespace(play=Mock()))
+    monkeypatch.setattr(sys.modules["webview"], "SAVE_DIALOG", 20, raising=False)
+    path = tmp_path / "take.wav"
+    a.main_window = Mock()
+    a.main_window.create_file_dialog.return_value = str(path)
+    notes = [{"midi": 60, "start": 0.0, "len": 0.5, "art": "slide"}]
+
+    assert a.play_notes_neural(notes, 120, "glass", "violin")["ok"]
+    playback = voice.render.call_args
+    assert a.export_take(notes, 120, "wav_neural:glass", {"behavior": "violin"})["ok"]
+    assert path.exists() and voice.render.call_args == playback
+    assert all(playback.kwargs[k] == v for k, v in UI_RENDER_DEFAULTS.items())
+    assert a.play_notes_neural(notes, timing=0.0, continuity=0.0)["ok"]
+    assert voice.render.call_args.kwargs["timing"] == voice.render.call_args.kwargs["continuity"] == 0.0
 
 
 def test_load_tone_does_not_announce_a_capture():

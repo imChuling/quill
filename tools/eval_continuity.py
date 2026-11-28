@@ -1,17 +1,19 @@
-"""Sequence continuity: endpoint discontinuity between adjacent note trajectories + concatenation cost improvement.
+"""Sequence continuity: endpoint jumps between adjacent note trajectories.
 
-The real bottleneck confirmed by Plan D: independent per-note retrieval makes adjacent behaviour incoherent.
-This script quantifies the baseline (λ=0) and the improvement after concatenation cost reranking.
+Behavior distillation showed that the main limit is at the sequence level.
+Independent per-note retrieval makes adjacent behaviour incoherent. This
+script measures the baseline (λ=0) and the gain from reranking retrieval
+candidates with a concatenation cost.
 
-Metric continuity cost (per note boundary):
+Continuity cost per note boundary:
   pitch_d:  |mean of the last 4 pitch frames of traj_i − mean of the first 4 pitch frames of traj_{i+1}|   (cents)
   energy_d: |mean of the last 4 energy frames of traj_i − mean of the first 4 energy frames of traj_{i+1}|  (dB-like)
 
---sweep: run all λ ∈ {0, 0.5, 1.0, 2.0}, report the improvement ratio
---eartest: generate A/B wavs (λ=0 vs λ=best)
+--sweep: run all λ ∈ {0, 0.5, 1.0, 2.0} and report the improvement ratio
+--eartest: write A/B listening wavs (λ=0 vs λ=1)
 
-Run: conda run -n mt python tools/eval_continuity.py --sweep --eartest
-Outputs: checkpoints/eval/continuity_results.json + checkpoints/eval_continuity/*.wav
+Run: python tools/eval_continuity.py --sweep --eartest
+Outputs: checkpoints/eval/continuity_results.json and checkpoints/eval_continuity/*.wav
 """
 
 import json
@@ -43,7 +45,7 @@ def _build_feat(note, i, n, seq_onsets, score):
 
 
 def continuity_costs(score, nn, concat_lambda=0.0):
-    """score [{midi, dur, art}] → list of (pitch_cost, energy_cost) per boundary."""
+    """Return (pitch_cost, energy_cost) per boundary for a score [{midi, dur, art}]."""
     n = len(score)
     onsets = []
     t = 0.0
@@ -70,7 +72,10 @@ def continuity_costs(score, nn, concat_lambda=0.0):
 
 
 def unique_source_fraction(score, nn, concat_lambda=0.0):
-    """Retrieval diversity: fraction of distinct source trajectories. Too large a λ makes the same few trajectories get picked repeatedly."""
+    """Retrieval diversity: fraction of distinct source trajectories.
+
+    A large λ makes retrieval pick the same few trajectories repeatedly.
+    """
     n = len(score)
     onsets = []
     t = 0.0
@@ -129,7 +134,7 @@ def main():
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--sweep", action="store_true", help="sweep concat_lambda values")
-    ap.add_argument("--eartest", action="store_true", help="generate A/B ear-test wavs")
+    ap.add_argument("--eartest", action="store_true", help="write A/B listening wavs (lambda 0 vs 1)")
     args = ap.parse_args()
 
     nt = NeuralTake(device="cpu")
@@ -190,9 +195,9 @@ def main():
                     name = f"{mname}_viT_{beh[:2]}B_{lam_str}.wav"
                     sf.write(str(WAV_DIR / name), y, sr)
                     wavs.append(name)
-                    print(f"  eartest: {name}")
+                    print(f"  A/B clip: {name}")
         results["ear_test_wavs"] = wavs
-        print(f"ear test {len(wavs)} clips -> {WAV_DIR}")
+        print(f"{len(wavs)} A/B clips -> {WAV_DIR}")
 
     RESULTS.parent.mkdir(parents=True, exist_ok=True)
     RESULTS.write_text(json.dumps(results, indent=1, ensure_ascii=False))

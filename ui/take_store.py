@@ -3,7 +3,7 @@
 Used by ui/render_service.py: POST /render stages a take, renders it, attaches the WAV;
 GET /takes/{id}/audio.wav serves it. Idempotent: take_id is a content hash of
 (notes, bpm, timbre, title, variant), so re-rendering identical input returns the existing
-take. Metadata writes are serialised by one lock; the WAV is written atomically because the
+take. Metadata writes are serialized by one lock; the WAV is written atomically because the
 download path reads it without the lock.
 """
 
@@ -28,8 +28,8 @@ class TakeStore:
     # ----------------------------------------------------------------
     @staticmethod
     def take_id_for(notes, bpm, timbre_name, title, variant="") -> str:
-        """Content hash. variant collects every render parameter that affects the audio but is not in the fields above (e.g. synth knobs),
-        otherwise a rerender after changing parameters would wrongly hit the idempotent cache."""
+        """Content hash. variant must carry every other render parameter that affects the audio (e.g. synth knobs);
+        otherwise a rerender with changed parameters would return the cached take."""
         payload = json.dumps(
             [notes, float(bpm), timbre_name, title, variant], sort_keys=True, separators=(",", ":")
         )
@@ -76,8 +76,8 @@ class TakeStore:
             take = self._read(take_id)
             if take is None:
                 return None
-            # atomic write: take_id is a content hash, concurrent renders of the same content write the same path,
-            # and downloads use lock-free reads, so a non-atomic write could give the downloader a truncated WAV.
+            # Atomic write: concurrent renders of the same content share one path, and downloads read without the lock,
+            # so a plain write could serve a truncated WAV.
             dst = self.root / f"{take_id}.wav"
             tmp = dst.with_suffix(f".wav.tmp{os.getpid()}")
             tmp.write_bytes(wav_bytes)
@@ -91,7 +91,7 @@ class TakeStore:
             return take
 
     def set_duration(self, take_id: str, seconds: float):
-        """After rendering, fill in the real timeline length after phrase placement (the DAW side derives musicDurationTicks from it)."""
+        """Store the rendered timeline length after phrase placement (the DAW client derives musicDurationTicks from it)."""
         with self._lock:
             take = self._read(take_id)
             if take is None:

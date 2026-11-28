@@ -141,7 +141,7 @@ def build_instrument(
         a_seg = a_seg * (ref_e / seg_e)[None, :]
         at_ = a_seg / np.maximum(H_steady, 1e-9)[:, None]
         at_ = np.clip(np.nan_to_num(at_, nan=1.0, posinf=3.0), 0.0, 3.0)
-        # smooth the last 6 frames toward 1 for a seamless join with the steady state
+        # smooth the last 6 frames toward 1 so the attack joins the steady state without a step
         m = min(6, at_.shape[1])
         ramp = np.linspace(0.0, 1.0, m)[None, :]
         at_[:, -m:] = at_[:, -m:] * (1 - ramp) + ramp
@@ -214,7 +214,7 @@ def build_instrument(
     centers = snap.get("noise_centers_hz")
     tlen = int(noise_table_s * sr)
     if N_env is not None and np.asarray(N_env).size and noise_level > 0:
-        # render an extra crossfade segment and mix the table tail into the head at equal power so the loop is seamless; otherwise a sustained note
+        # render an extra crossfade segment and mix the table tail into the head at equal power so the loop has no seam; otherwise a sustained note
         # clicks at the wrap point every time it passes the table length
         xf = int(0.05 * sr)
         ext = synth_noise(np.asarray(N_env), sr, tlen + xf, centers_hz=centers, seed=noise_seed)

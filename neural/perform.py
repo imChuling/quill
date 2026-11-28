@@ -1,8 +1,8 @@
-"""Articulation × neural timbre: turn a phrase score into a 250 Hz (f0, loudness) control trajectory and feed it to a DDSP timbre.
+"""Articulation × neural timbre: turn a phrase score into a 250 Hz (f0, loudness) control trajectory for a DDSP timbre.
 
-control_from_behavior is the main render path (called by neural_take): micro-dynamics come from 4×48 trajectories retrieved from the behaviour library.
-control_from_score / render_midi / render_strum / control_from_cooked / render_performance
-are the hand-written rule versions of control trajectories and rendering, used by eval scripts and this module's demo.
+control_from_behavior is the main render path (called by neural_take): micro-dynamics come from 4×48 trajectories
+retrieved from the behavior library. control_from_score / render_midi / render_strum / control_from_cooked /
+render_performance build the control trajectories from hand-written rules. Eval scripts and this module's demo use them.
 
   python -W ignore -m neural.perform
 """
@@ -28,20 +28,20 @@ def _m2f(midi):
 
 
 def _is_new_arch(path):
-    """Whether the checkpoint matches the current DDSPDecoder structure (inp.4 is the second Linear); mismatched weights cannot be loaded."""
+    """Whether the checkpoint matches the current DDSPDecoder layout (inp.4 is the second Linear); older weights cannot be loaded."""
     if not Path(path).exists():
         return False
     try:
         w = torch.load(path, map_location="cpu").get("dec.inp.4.weight")
-        return w is not None and w.dim() == 2  # Linear weights are 2D; in the incompatible structure this is LayerNorm (1D)
+        return w is not None and w.dim() == 2  # Linear weights are 2D; in the old layout this is a LayerNorm (1D)
     except Exception:
         return False
 
 
 def note_template(real_note_path, sr_in=44100, pre=3):
-    """Extract a loudness envelope template from one clean real instrument note, cropped to the main attack, removing the pre-triggered "double head".
+    """Extract a loudness envelope template from one clean recorded note, cropped to the main attack.
 
-    Every MIDI note uses this real envelope, so heads/decays are realistic with no pre-triggered double attack.
+    Cropping removes any pre-trigger before the main attack, so notes built from the template have a single attack and a real decay.
     """
     from scipy.signal import find_peaks
 
@@ -53,20 +53,20 @@ def note_template(real_note_path, sr_in=44100, pre=3):
     t = loud[0, :, 0].numpy()
     pks, _ = find_peaks(t, prominence=0.8, distance=20)
     if len(pks):
-        t = t[max(0, int(pks[0]) - pre) :]  # crop to the main attack = one pluck
+        t = t[max(0, int(pks[0]) - pre) :]  # crop to the main attack (one pluck)
     return t
 
 
 def control_from_score(score, vib_rate=5.5, template=None):
     """score: [{midi, dur, slide?, vibrato?(cents), decay?}] -> (f0[1,T,1], loud[1,T,1], onsets).
 
-    slide=True: slide from the previous note into this one (first 40%); vibrato=cents: sinusoidal vibrato on this note;
-    loudness: per-note pluck envelope (instant attack + exponential decay), log then standardised per note (matches training).
+    slide=True: slide from the previous note into this one (first 40%). vibrato=cents: sinusoidal vibrato on this note.
+    Loudness: per-note pluck envelope (instant attack + exponential decay), log then standardized per note, as in training.
     """
     f0_segs, loud_segs, onsets, prev, cum = [], [], [], None, 0
     for seg in score:
         n = max(2, int(seg["dur"] * FPS))
-        onsets.append((cum * HOP, not seg.get("slide")))  # (sample position, whether it is a plucked attack)
+        onsets.append((cum * HOP, not seg.get("slide")))  # (sample position, plucked attack?)
         cum += n
         f0_t = _m2f(seg["midi"])
         f0 = np.full(n, f0_t, dtype=np.float64)
@@ -75,10 +75,10 @@ def control_from_score(score, vib_rate=5.5, template=None):
             f0[:sl] = _m2f(prev) * (f0_t / _m2f(prev)) ** np.linspace(0, 1, sl)
         if seg.get("vibrato"):
             t = np.arange(n) / FPS
-            u = np.clip((t - 0.11) / 0.22, 0.0, 1.0)  # vibrato bloom: 110ms delay + 220ms fade-in
+            u = np.clip((t - 0.11) / 0.22, 0.0, 1.0)  # vibrato bloom: 110 ms delay + 220 ms fade-in
             venv = u * u * (3.0 - 2.0 * u)  # smoothstep fade-in
             f0 = f0 * 2.0 ** (venv * seg["vibrato"] * np.sin(2 * np.pi * vib_rate * t) / 1200.0)
-        if template is not None:  # real envelope template: realistic dynamics, no double head
+        if template is not None:  # recorded envelope template
             loge = np.interp(np.linspace(0, 1, n), np.linspace(0, 1, len(template)), template)
         else:  # fallback: synthetic pluck envelope
             t = np.arange(n) / FPS
@@ -97,6 +97,36 @@ def control_from_score(score, vib_rate=5.5, template=None):
     )
 
 
+def apply_connection(loud, bounds, depths, release_frames=10, attack_frames=8):
+    """Set the loudness dip at each note change inside a phrase to a given depth.
+
+    loud: [T] loudness control (z units). bounds: frame index of each note change. depths: target dip at each
+    note change (z units, NaN = leave unchanged). The window spans release_frames before and attack_frames after
+    the change (each at most half the neighboring note). Inside it the curve becomes the line between the window
+    ends minus depth × a raised-cosine notch whose minimum falls on the change. This replaces the rule-based dip.
+    """
+    out = np.array(loud, dtype=np.float64, copy=True)
+    b = np.asarray(bounds, dtype=int)
+    edges = np.concatenate([[0], b, [len(out)]])
+    for k, (t, d) in enumerate(zip(b, depths)):
+        if d is None or not np.isfinite(d):
+            continue
+        r = int(min(release_frames, (t - edges[k]) // 2))
+        a = int(min(attack_frames, (edges[k + 2] - t) // 2))
+        if r < 1 or a < 1:
+            continue
+        lo, hi = t - r, t + a
+        base = np.linspace(out[lo], out[hi - 1], hi - lo)
+        notch = np.concatenate(
+            [
+                0.5 * (1 - np.cos(np.pi * np.arange(r) / r)),
+                0.5 * (1 + np.cos(np.pi * np.arange(a) / a)),
+            ]
+        )
+        out[lo:hi] = base - float(d) * notch
+    return out
+
+
 def control_from_behavior(
     score,
     behavior_model,
@@ -112,40 +142,63 @@ def control_from_behavior(
     concat_lambda=0.0,
     contiguity=0.0,
     extra_dims=False,
+    grid_lock=False,
+    connection=None,
+    energy_gain=0.5,
+    inner_rule=True,
+    preserve_vibrato_rate=False,
 ):
-    """score + behaviour model -> (f0[1,T,1], loud[1,T,1]) control stream.
+    """score + behavior model -> (f0[1,T,1], loud[1,T,1]) control stream.
 
-    Micro-dynamics (pitch vibrato/bend, energy envelope) come from 4×48 trajectories predicted by the behaviour model,
-    not from hand-written rules.
+    Micro-dynamics (pitch vibrato and bends, energy envelope) come from the 4×48 trajectories the behavior model predicts.
 
     score: [{midi, dur, art?}]  art: 0=plain 1=vibrato 2=slide, default 0
     behavior_model: object with .predict(feat) -> (4,48); if its use_art=True,
                     feat carries a 7th articulation-label dimension (conditioned retrieval).
-    pitch_glide: if True, f0 crossfades at note boundaries (gives a sliding feel);
-                 if False, f0 switches hard at the midpoint of the overlap and only loudness transitions smoothly.
+    pitch_glide: if True, f0 crossfades at note boundaries (a slight glide).
+                 If False, f0 switches at the midpoint of the overlap and only loudness crossfades.
     envelope: "pluck" (exponential decay, plucked strings) / "sustain" (attack-hold-release, bowed strings/winds)
-    traj_gain: trajectory strength (1.0=unchanged; >1 exaggerates micro-dynamics, making cross-instrument transfer more audible)
-    vibrato_source: "retrieval" (default, pitch entirely from retrieved trajectories) /
-                    "model" (pitch of vibrato notes synthesised by the learned model, plain/slide unchanged)
+    traj_gain: trajectory strength (1.0 = unchanged; >1 exaggerates micro-dynamics, which makes cross-instrument transfer easier to hear)
+    vibrato_source: "retrieval" (default, all pitch from retrieved trajectories) /
+                    "model" (vibrato notes get pitch from the learned model; plain and slide notes unchanged)
     vibrato_predictor: VibratoPredictor instance (required when vibrato_source="model")
     instrument_idx: instrument index (0=violin 1=cello 2=guitar), passed to the vibrato model
-    randomness: vibrato randomness 0–1 (only with vibrato_source="model")
-    label_processing: "full" (default, label-based post-processing: plain lowpass/clamp, vibrato detrend/clamp/AM) /
-                      "none" (retrieved trajectories as is, no label post-processing; for ablation) /
-                      "uniform" (every note detrended + clamped to ±50c regardless of label; for ablation)
-    concat_lambda / contiguity: concatenation-cost reranking and continuous retrieval bonus (see ConditionedNN.predict)
-    extra_dims: if True, also return two numpy trajectories (bright[T], noise[T]) (the library's 3rd/4th dims:
-                log2 centroid residual, log10 flatness residual), scaled by traj_gain and crossfaded the same way,
-                for decoders that can use them (L0 control-driven).
+    randomness: vibrato randomness, 0 to 1 (only with vibrato_source="model")
+    label_processing: "full" (default, per-label post-processing: plain lowpass/clamp, vibrato detrend/clamp/AM) /
+                      "none" (retrieved trajectories as is; for ablation) /
+                      "uniform" (every note detrended and clamped to ±50 c whatever its label; for ablation)
+    concat_lambda / contiguity: concatenation-cost reranking and contiguous-retrieval bonus (see ConditionedNN.predict)
+    extra_dims: if True, also return two numpy trajectories bright[T] and noise[T] (the library's 3rd and 4th dims:
+                log2 centroid residual, log10 flatness residual), scaled by traj_gain and crossfaded the same way.
+                For decoders that accept them, such as the control-driven spectral synth.
+    grid_lock: if False (default, paper behavior) the crossfade overlap of adjacent notes is taken out of the timeline,
+               so each note starts 20 ms early and the offset accumulates (16 sixteenth notes end about 300 ms early).
+               If True the overlap takes half from each side, note changes fall on the score grid and the
+               control stream is exactly as long as the score.
+    preserve_vibrato_rate: use recorded cycle durations for retrieved vibrato. The app enables this;
+                          the default keeps the paper's evaluation protocol.
+    connection: if None (default) every note change inside a phrase follows the slurred rule (a nearly fixed dip). Given a
+                sequence of length N-1, value k is the target dip depth between notes k and k+1 (loudness z units,
+                NaN = leave unchanged); see apply_connection. Requires grid_lock=True.
+    energy_gain: weight of the library's energy trajectory (median-centered log-RMS) added to loudness. Default 0.5 (paper behavior).
+    inner_rule: if True (default) the sustain envelope gives every note inside a phrase the same light attack and release
+                (about a 7 dB dip), so legato and detached notes sound alike. If False no rule-based dip is added inside
+                the phrase and the retrieved energy trajectories alone decide how notes connect (detached notes
+                are low at both ends, legato notes are flat).
     """
     cf = max(1, int(crossfade_ms / 1000.0 * FPS))
+    if grid_lock:
+        _starts = np.round(np.cumsum([0.0] + [float(s["dur"]) for s in score]) * FPS).astype(int)
+        _base = [max(4, int(_starts[k + 1] - _starts[k])) for k in range(len(score))]
+        # _ov[k] = overlap frames between notes k-1 and k (_ov[0] = _ov[N] = 0)
+        _ov = [0] + [min(cf, _base[k - 1] // 2, _base[k] // 2) for k in range(1, len(score))] + [0]
     use_art = bool(getattr(behavior_model, "use_art", False))
     segs_f0, segs_loud = [], []
     segs_bright, segs_noise = [], []
     if hasattr(behavior_model, "last_idx"):
-        behavior_model.last_idx = None  # new phrase: continuous retrieval starts over
+        behavior_model.last_idx = None  # new phrase: contiguous retrieval starts over
 
-    # accumulate each note's onset in advance, so the gap computation is O(1) per note
+    # precompute onsets so each note's gaps are O(1)
     _onsets = []
     _cum = 0.0
     for s in score:
@@ -155,7 +208,10 @@ def control_from_behavior(
     prev_traj = None
     for i, note in enumerate(score):
         midi, dur = note["midi"], note["dur"]
-        n = max(4, int(dur * FPS))
+        if grid_lock:
+            n = _base[i] + _ov[i] // 2 + (_ov[i + 1] - _ov[i + 1] // 2)
+        else:
+            n = max(4, int(dur * FPS))
 
         if i > 0:
             prev_gap = max(0.0, float(_onsets[i] - (_onsets[i - 1] + score[i - 1]["dur"])))
@@ -177,17 +233,26 @@ def control_from_behavior(
             base_feat.append(float(note.get("art", 0)))
         feat = np.array(base_feat, np.float32)
 
+        art_i = int(note.get("art", 0))
+        retime = preserve_vibrato_rate and art_i == 1 and vibrato_source == "retrieval"
+        retrieve = getattr(behavior_model, "predict_with_duration", None) if retime else None
+        kwargs = {}
         if (
             (concat_lambda > 0 or contiguity > 0)
             and prev_traj is not None
             and getattr(behavior_model, "supports_concat", False)
         ):
-            traj = behavior_model.predict(
-                feat, prev_traj=prev_traj, concat_lambda=concat_lambda, contiguity=contiguity
-            )
+            kwargs = dict(prev_traj=prev_traj, concat_lambda=concat_lambda, contiguity=contiguity)
+        if retrieve is None:
+            traj = behavior_model.predict(feat, **kwargs)
+            source_duration = None
         else:
-            traj = behavior_model.predict(feat)
+            traj, source_duration = retrieve(feat, **kwargs)
         pitch_d = np.interp(np.linspace(0, 1, n), np.linspace(0, 1, 48), traj[0])
+        if source_duration is not None:
+            from neural.vibrato_retime import retime_cycles
+
+            pitch_d = retime_cycles(traj[0], source_duration, FPS, pitch_d)
         energy_d = np.interp(np.linspace(0, 1, n), np.linspace(0, 1, 48), traj[1]) * traj_gain
         if extra_dims:
             segs_bright.append(
@@ -196,47 +261,46 @@ def control_from_behavior(
             segs_noise.append(
                 np.interp(np.linspace(0, 1, n), np.linspace(0, 1, 48), traj[3]) * traj_gain
             )
-        # intonation anchoring: real trajectories carry the performer's intonation error (mean≠0), and gain would amplify being out of tune.
-        # plain/vibrato subtract the whole-trajectory mean (keep shape, remove bias); slide anchors the tail (landing on the target note after the slide).
-        art_i = int(note.get("art", 0))
+        # Intonation anchoring: recorded trajectories carry the performer's tuning error (mean ≠ 0), and traj_gain would amplify it.
+        # Plain and vibrato notes subtract the trajectory mean (keep shape, remove bias). Slides anchor the tail so they land on the target note.
         anchor = pitch_d[-max(1, n // 4) :].mean() if art_i == 2 else pitch_d.mean()
         pitch_d = (pitch_d - anchor) * traj_gain
 
-        # slide interval alignment: the retrieval features have no interval direction, so the direction/size of a retrieved slide trajectory may not match the
-        # actual melodic interval. Decomposition: the slide timing (when and how fast) comes from the displacement progress curve of the retrieved trajectory,
-        # while size and direction come from the real melodic interval, starting from the previous note and landing exactly on this one.
+        # Slide interval alignment: retrieval features carry no interval direction, so a retrieved slide may not match the
+        # melodic interval in size or direction. Timing (when and how fast) comes from the retrieved trajectory's progress
+        # curve. Size and direction come from the score interval: start on the previous note and land exactly on this one.
         if art_i == 2 and i > 0:
             interval = (float(score[i - 1]["midi"]) - float(midi)) * 100.0
             if abs(interval) > 1.0:
-                # slide progress = net displacement fraction toward the end point (made monotonic + clamped). Not cumulative |displacement|: small release
-                # jitter at the trajectory tail dilutes progress, plateauing at 85% and leaving the pitch hanging by interval×15%.
+                # Slide progress = net fraction of the displacement covered (made monotonic, clamped). Cumulative |displacement|
+                # fails here: release jitter at the tail dilutes it, so progress plateaus near 85% and pitch hangs short by interval×15%.
                 s = pitch_d - float(np.median(pitch_d[:3]))
-                # the denominator uses the median of the hold section (50%–85%) rather than the last frame: some library trajectories sit 50 c off for the whole hold
-                # and only correct at release; normalising by the last frame would reproduce that off-pitch plateau, normalising by the hold section lands in tune.
+                # Normalize by the median of the hold section (50% to 85%), not the last frame. Some library trajectories sit 50 c off
+                # for the whole hold and correct only at release; normalizing by the last frame would reproduce that off-pitch plateau.
                 hold = float(np.median(s[int(0.5 * n) : max(int(0.5 * n) + 2, int(0.85 * n))]))
                 u = None
                 if abs(hold) > 5.0:
                     u = np.clip(np.maximum.accumulate(s / hold), 0.0, 1.0)
-                    # sliding too early (done within the first 15% = a hard jump) or starting too late (not started at 60% =
-                    # held-then-jump) are fake slide trajectories in the library, discard them
+                    # Discard library "slides" that finish within the first 15% (a jump) or have not started
+                    # by 60% (a hold, then a jump).
                     t95 = int(np.argmax(u >= 0.95))
                     t05 = int(np.argmax(u >= 0.05))
                     if t95 < max(2, int(0.15 * n)) or t05 > int(0.6 * n):
                         u = None
                 if u is None:
-                    # fallback: a fast shift-style slide (a violin shift is about 50–120 ms, not a uniform portamento)
+                    # fallback: a fast shift-style slide (a violin shift takes about 50 to 120 ms)
                     sl = max(2, min(int(0.12 * FPS), int(n * 0.4)))
                     u = np.ones(n)
                     t01 = np.linspace(0.0, 1.0, sl)
                     u[:sl] = t01 * t01 * (3.0 - 2.0 * t01)
-                    resid = np.zeros(n)  # the texture of a fake trajectory contains the jump itself, cannot be added back
+                    resid = np.zeros(n)  # a fake slide's texture contains the jump itself, so none is added back
                 else:
-                    # residual = the micro texture left after removing the retrieved trajectory's own macro slide line
-                    # (overshoot and settle, vibrato after the slide, tail jitter), defined by the trajectory's own timing.
+                    # Residual = micro texture left after removing the retrieved trajectory's own slide curve
+                    # (overshoot and settle, vibrato after the slide, tail jitter), on the trajectory's own timing.
                     resid_raw = s - hold * u
-                    # the macro slide line does not use the retrieved progress curve directly: a jittery trajectory becomes a staircase after being made monotonic (each
-                    # back-jitter adds a plateau), and whole-tone slides become smeary. Only the slide duration is taken (t95, clamped to the shift range
-                    # 50–200 ms), with a smoothstep shape: one clean accelerating slide into place, which sounds like a string shift.
+                    # The slide curve itself does not reuse the retrieved progress curve: made monotonic, a jittery trajectory turns into
+                    # a staircase (each backward jitter adds a plateau) and whole-tone slides smear. Only the duration is kept (t95,
+                    # clamped to the 50 to 200 ms shift range), with a smoothstep shape, which sounds like a string shift.
                     sl = int(
                         np.clip(t95, max(2, int(0.05 * FPS)), min(int(0.2 * FPS), max(2, n // 2)))
                     )
@@ -244,9 +308,9 @@ def control_from_behavior(
                     t01 = np.linspace(0.0, 1.0, sl)
                     u[:sl] = t01 * t01 * (3.0 - 2.0 * t01)
                     t95 = sl
-                    # re-anchor to zero after landing + linear detrend (vocal trajectories keep drifting up after landing, hanging +30 c at the tail;
-                    # detrending keeps the jitter and removes the drift), clamp to ±40 c to prevent macro leakage, fade in with progress (no interference
-                    # with intonation during the slide).
+                    # Re-anchor to zero after landing and remove the linear trend (vocal trajectories keep drifting up after landing,
+                    # ending about +30 c sharp; detrending keeps the jitter). Clamp to ±40 c so no slide shape leaks through, and fade in
+                    # with progress so the residual does not disturb intonation during the slide.
                     land = resid_raw[t95:]
                     if len(land) >= 4:
                         x01 = np.arange(len(land), dtype=np.float64)
@@ -255,16 +319,15 @@ def control_from_behavior(
                     resid = np.clip(resid_raw, -40.0, 40.0) * u
                 pitch_d = interval * (1.0 - u) + resid
 
-        # attack stabilisation: the first few frames of a trajectory may carry the performer's pitch instability (especially the moment a bow bites), so over the first 30 ms
-        # pitch_d fades in from 0 to keep the attack in tune. Slides excepted: the head offset of a slide is exactly "starting from the previous
-        # note" and must not be erased.
+        # Attack stabilization: the first frames can carry the performer's pitch instability (especially as the bow bites),
+        # so pitch_d fades in from 0 over the first 30 ms. Slides are exempt: their initial offset is the previous note.
         onset_frames = max(1, int(0.030 * FPS))
         if art_i != 2 and onset_frames < n:
             fade = np.linspace(0.0, 1.0, onset_frames)
             pitch_d[:onset_frames] *= fade
 
-        # plain-note vibrato suppression: trajectories in the URMP "plain" pool often contain natural vibrato; without suppression plain/vibrato have no contrast.
-        # Lowpass removes pitch oscillation >3 Hz (keeps slow drift, removes the vibrato band).
+        # Plain-note vibrato suppression: URMP "plain" trajectories often contain natural vibrato, which erases the plain/vibrato contrast.
+        # A 3 Hz lowpass keeps slow drift and removes the vibrato band.
         if label_processing == "full" and art_i == 0 and n >= 8:
             from scipy.signal import butter, sosfiltfilt
 
@@ -273,12 +336,12 @@ def control_from_behavior(
             if cutoff < nyq:
                 sos = butter(2, cutoff / nyq, btype="low", output="sos")
                 pitch_d = sosfiltfilt(sos, pitch_d)
-            # the attack scoop of the vocal library can reach ±400 c, so the first third of fast notes is out of tune.
-            # Clamp to ±50 c: keeps slow drift, cuts large attack scoops.
+            # Attack scoops in the vocal library reach ±400 c and put the first third of fast notes out of tune.
+            # Clamping to ±50 c keeps slow drift and cuts large scoops.
             pitch_d = np.clip(pitch_d, -50.0, 50.0)
 
-        # vibrato detrend + amplitude clamp: vibrato is an oscillation around a stable centre; library trajectories (especially vocal) often carry <2 Hz
-        # slow drift; subtracting it keeps the pitch centre, the 5–7 Hz oscillation is kept as is; then clamp to ±35 c to prevent overly wide vibrato.
+        # Vibrato detrend and clamp: library trajectories (especially vocal) often carry drift below 2 Hz. Subtracting it keeps
+        # the pitch center and leaves the 5 to 7 Hz oscillation as is. Clamping to ±35 c prevents overly wide vibrato.
         if label_processing == "full" and art_i == 1:
             if n >= 8:
                 from scipy.signal import butter, sosfiltfilt
@@ -288,7 +351,7 @@ def control_from_behavior(
                 pitch_d = pitch_d - sosfiltfilt(sos_d, pitch_d)
             pitch_d = np.clip(pitch_d, -35.0, 35.0)
 
-        # uniform mode: every note detrended + clamped to ±50 c regardless of label (for ablation)
+        # uniform mode (ablation): every note detrended and clamped to ±50 c whatever its label
         if label_processing == "uniform" and art_i != 2:
             if n >= 8:
                 from scipy.signal import butter, sosfiltfilt
@@ -320,21 +383,25 @@ def control_from_behavior(
 
         t = np.arange(n) / FPS
         if envelope == "sustain":
-            # bowed-string envelope assigns roles by position in the phrase: notes inside a phrase are slurred and must not each re-attack
-            # (otherwise every boundary has a -13 dB pit and sounds broken/stuttering; pits inside slides are the most grating).
+            # Bowed-string envelope by position in the phrase. Notes inside a phrase are slurred and do not re-attack;
+            # otherwise every boundary gets a -13 dB pit and the line stutters (worst inside slides).
             base = np.ones(n)
             if i == 0:
                 a = max(1, int(0.03 * FPS))
                 base[:a] = np.linspace(0.05, 1.0, a)  # phrase start: a real attack
+            elif not inner_rule:
+                pass  # no rule-based attack inside the phrase, left to the energy trajectory
             elif art_i == 2:
                 a = max(1, int(0.02 * FPS))
-                base[:a] = np.linspace(0.9, 1.0, a)  # slide: slurred slide-in, nearly seamless
+                base[:a] = np.linspace(0.9, 1.0, a)  # slide: slurred slide-in, almost no dip
             else:
                 a = max(1, int(0.02 * FPS))
                 base[:a] = np.linspace(0.6, 1.0, a)  # note change within the phrase: light attack
             if i == len(score) - 1:
                 r = max(1, int(min(0.06, dur * 0.2) * FPS))
                 base[-r:] *= np.linspace(1.0, 0.3, r)  # phrase end: bow release
+            elif not inner_rule:
+                pass
             else:
                 nxt_slide = int(score[i + 1].get("art", 0)) == 2
                 r = max(1, int(min(0.04, dur * 0.15) * FPS))
@@ -345,14 +412,14 @@ def control_from_behavior(
             base[:a] *= np.linspace(0.01, 1.0, a)
         log_e = np.log(base + 1e-7)
         log_e = (log_e - log_e.mean()) / (log_e.std() + 1e-5)
-        # after z-scoring notes within the phrase, add a floor at the troughs: per-note standardisation keeps each note's dynamic arc, but boundaries inside the phrase
-        # must not drop into deep pits (broken/stuttering feel); the phrase-start attack and phrase-end release keep full depth.
+        # Floor the troughs of inner notes after z-scoring. Per-note standardization keeps each note's dynamic arc, but
+        # boundaries inside a phrase must not drop into deep pits. The phrase-start attack and phrase-end release keep full depth.
         if 0 < i < len(score) - 1:
             log_e = np.maximum(log_e, -1.0)
-        loud_seg = log_e + energy_d * 0.5
+        loud_seg = log_e + energy_d * energy_gain
 
-        # vibrato amplitude modulation: in real bowed vibrato the loudness rises and falls at the vibrato rate (harmonics moving in and out of body resonances).
-        # Take the oscillation from pitch_d and couple about 15% into loudness.
+        # Vibrato AM: in bowed vibrato, loudness rises and falls at the vibrato rate as harmonics move through body resonances.
+        # Couple about 15% of the pitch_d oscillation into loudness.
         if label_processing == "full" and art_i == 1 and n >= 8:
             from scipy.signal import detrend as _detrend
 
@@ -376,8 +443,11 @@ def control_from_behavior(
     for i in range(len(segs_f0)):
         n = len(segs_f0[i])
         env = np.ones(n)
-        fi = min(cf, n // 2) if i > 0 else 0
-        fo = min(cf, n // 2) if i < len(segs_f0) - 1 else 0
+        if grid_lock:
+            fi, fo = _ov[i], _ov[i + 1]
+        else:
+            fi = min(cf, n // 2) if i > 0 else 0
+            fo = min(cf, n // 2) if i < len(segs_f0) - 1 else 0
         if fi:
             env[:fi] *= np.linspace(0, 1, fi)
         if fo:
@@ -386,7 +456,7 @@ def control_from_behavior(
         if pitch_glide:
             env_f0 = env
         else:
-            # f0 is not crossfaded: the first half of the overlap belongs to the previous note, the second half to the current note, no interpolated slide
+            # no f0 crossfade: the first half of the overlap belongs to the previous note, the second half to this one
             env_f0 = np.ones(n)
             if fi:
                 env_f0[: fi // 2] = 0.0
@@ -395,7 +465,7 @@ def control_from_behavior(
                 env_f0[n - fo + keep :] = 0.0
 
         if i > 0:
-            pos -= min(cf, len(segs_f0[i - 1]) // 2, n // 2)
+            pos -= _ov[i] if grid_lock else min(cf, len(segs_f0[i - 1]) // 2, n // 2)
         end = pos + n
         f0_out[pos:end] += segs_f0[i] * env_f0
         loud_out[pos:end] += segs_loud[i] * env
@@ -406,7 +476,7 @@ def control_from_behavior(
         w_loud[pos:end] += env
         pos = end
     T = pos
-    # frames where the f0 weight is 0 (gaps at hard-switch boundaries) are filled with the previous value
+    # fill frames with zero f0 weight (gaps at hard-switch boundaries) by interpolation
     sw_f0 = w_f0[:T].copy()
     f0_n = f0_out[:T] / np.maximum(sw_f0, 1e-8)
     hole = sw_f0 < 1e-8
@@ -414,8 +484,13 @@ def control_from_behavior(
         idx = np.where(~hole)[0]
         f0_n = np.interp(np.arange(T), idx, f0_n[idx])
     sw_l = np.maximum(w_loud[:T], 1e-8)
+    loud_n = loud_out[:T] / sw_l
+    if connection is not None:
+        if not grid_lock:
+            raise ValueError("connection requires grid_lock=True (note-change frames are computed on the score grid)")
+        loud_n = apply_connection(loud_n, _starts[1:-1], connection)
     f0_t = torch.tensor(f0_n)[None, :, None].float()
-    loud_t = torch.tensor(loud_out[:T] / sw_l)[None, :, None].float()
+    loud_t = torch.tensor(loud_n)[None, :, None].float()
     if extra_dims:
         return f0_t, loud_t, br_out[:T] / sw_l, nz_out[:T] / sw_l
     return f0_t, loud_t
@@ -440,16 +515,16 @@ def _mute_template(template, tau=0.15):
 
 
 def render_midi(model_path, score, template, device=None, vib_rate=5.5):
-    """MIDI monophonic phrase -> neural timbre. Control-curve articulations (f0/loudness trajectories):
+    """Monophonic MIDI phrase -> neural timbre. Articulations are shaped in the f0 and loudness curves:
 
-    f0 type: pluck/legato/slide/bend/vibrato/trill (square-wave alternation of two notes)/gliss (long glissando);
-    loudness type: mute (muted)/tremolo (fast repeated attacks)/swell (volume fade-in, no pluck head).
-    Attack types each place a loudness template; legato/slide do not re-attack (continue the decay, only slide f0).
+    f0: pluck/legato/slide/bend/vibrato/trill (square-wave alternation of two notes)/gliss (long glissando).
+    Loudness: mute/tremolo (fast repeated attacks)/swell (fade-in, no pluck attack).
+    Each attack places the loudness template; legato and slide do not re-attack (the decay continues, only f0 slides).
     """
     frames = [max(2, int(s["dur"] * FPS)) for s in score]
     total = sum(frames)
     f0 = np.zeros(total, np.float64)
-    loud = np.full(total, float(template[-1]), np.float64)  # default = template tail (continued decay)
+    loud = np.full(total, float(template[-1]), np.float64)  # default: template tail (continued decay)
     cum, prev = 0, None
     for seg, n in zip(score, frames):
         midi = seg["midi"]
@@ -466,13 +541,13 @@ def render_midi(model_path, score, template, device=None, vib_rate=5.5):
         elif art == "gliss":  # long glissando: slide the whole note to the target
             tgt = seg.get("gliss_to", midi + 7)
             sf0 = _m2f(midi) * (_m2f(tgt) / _m2f(midi)) ** np.linspace(0, 1, n)
-        if art == "bend":  # string bend: rise quickly to +bend semitones within ~bend_ms, then hold
+        if art == "bend":  # string bend: rise to +bend semitones within about bend_ms, then hold
             b = seg.get("bend", 2.0)
             h = max(2, min(n - 1, int(seg.get("bend_ms", 170) / 1000.0 * FPS)))
             sf0[:h] *= 2 ** (np.linspace(0, b, h) / 12.0)
             sf0[h:] *= 2 ** (b / 12.0)
         if seg.get("vibrato"):
-            vu = np.clip((tt - 0.07) / 0.16, 0.0, 1.0)  # vibrato bloom (solo: earlier onset, faster fade-in)
+            vu = np.clip((tt - 0.07) / 0.16, 0.0, 1.0)  # vibrato bloom (earlier onset and faster fade-in than control_from_score)
             ve = vu * vu * (3.0 - 2.0 * vu)
             sf0 *= 2 ** (ve * seg["vibrato"] * np.sin(2 * np.pi * vib_rate * tt) / 1200.0)
         f0[cum : cum + n] = sf0
@@ -484,7 +559,7 @@ def render_midi(model_path, score, template, device=None, vib_rate=5.5):
             for st in range(0, n, period):
                 m = min(len(template), n - st)
                 loud[cum + st : cum + st + m] = template[:m]
-        elif art == "swell":  # swell: raised-cosine fade-in, no pluck head
+        elif art == "swell":  # swell: raised-cosine fade-in, no pluck attack
             r = min(n, max(2, int(n * seg.get("swell_frac", 0.5))))
             base, peak = float(template[-1]), float(np.percentile(template, 75))
             seg_loud = np.full(n, peak)
@@ -502,9 +577,9 @@ def render_midi(model_path, score, template, device=None, vib_rate=5.5):
 
 
 def render_strum(model_path, chord, template, dur=1.6, spread_ms=110, device=None):
-    """Strum: chord notes triggered spread_ms apart (the neural timbre is monophonic, so staggered layers are summed at audio level).
+    """Strum: chord notes triggered across spread_ms (the neural timbre is monophonic, so staggered renders are summed as audio).
 
-    spread_ms is the strum speed: small = fast tight strum, large = slow string-by-string.
+    spread_ms sets the strum speed: small for a tight strum, large for a slow string-by-string roll.
     """
     offs = np.linspace(0, spread_ms, len(chord))
     parts = []
@@ -523,8 +598,8 @@ def control_from_cooked(
 ):
     """Cooked events from the gesture engine -> 250 Hz (f0, loudness) control track (ControlFrame).
 
-    Monophonic: on=pluck (place template), legato/slide=continued decay with only f0 sliding, bend/vibrato=time-based f0 modulation.
-    (Chord strums are polyphonic and go through render_strum; here a monophonic control is built along the timeline.)
+    Monophonic: on = pluck (place template), legato/slide = continued decay with only f0 sliding, bend/vibrato = f0 modulation over time.
+    Chord strums are polyphonic and go through render_strum.
     """
     events = sorted(cooked, key=lambda e: e[0])
     onsets = [
@@ -540,7 +615,7 @@ def control_from_cooked(
     loud = np.full(n, float(template[-1]), np.float64)
     first = onsets[0][0]
     if first > 0:
-        loud[:first] = float(template[-1]) - 6.0  # attenuate before the first note (near silence)
+        loud[:first] = float(template[-1]) - 6.0  # near silence before the first note
     for k, (fr, art, note, frm) in enumerate(onsets):
         nxt = onsets[k + 1][0] if k + 1 < len(onsets) else n
         nxt = max(nxt, fr + 2)
@@ -549,10 +624,10 @@ def control_from_cooked(
             r = min(nxt - fr, max(2, int((nxt - fr) * (0.22 if art == "legato" else 0.4))))
             seg[:r] = _m2f(frm) * (_m2f(note) / _m2f(frm)) ** np.linspace(0, 1, r)
         f0[fr:nxt] = seg
-        if art == "on":  # pluck: place the template (continued decay left to later)
+        if art == "on":  # pluck: place the template
             m = min(len(template), n - fr)
             loud[fr : fr + m] = template[:m]
-    # bend / vibrato: start at the event time, last until the next event of the same kind (stream uses 0 to switch off)
+    # bend / vibrato: hold from the event time until the next event of the same kind (a value of 0 switches it off)
     bend = np.zeros(n)
     vib = np.zeros(n)
     for e in events:
@@ -567,10 +642,10 @@ def control_from_cooked(
 
 
 def render_performance(model_path, raw_events, template, library=None, device=None):
-    """Real MIDI performance -> neural timbre. raw: [(t,kind,note,vel[,val])] is classified into articulations by the gesture engine, then rendered.
+    """Live MIDI performance -> neural timbre. raw: [(t, kind, note, vel[, val])].
 
-    Closed loop: play MIDI (notes + gestures) -> GestureInterpreter classifies pluck/legato/slide/bend/vibrato
-    -> control_from_cooked builds (f0,loudness) -> the DDSP neural timbre sounds.
+    GestureInterpreter classifies the events as pluck/legato/slide/bend/vibrato, control_from_cooked
+    builds (f0, loudness), and the DDSP timbre renders it.
     """
     from runtime.gesture import GestureInterpreter
 
@@ -624,7 +699,7 @@ def main(argv=None):
     f0b, lob, onb = control_from_score(bass_score)
     try:
         if not _is_new_arch("assets/demos/ddsp_electric_bass.pt"):
-            raise RuntimeError("the electric bass model uses the old architecture; wait for the retrain with the new trainer")
+            raise RuntimeError("the electric bass model uses the old architecture; retrain it with neural.train_ddsp")
         yb = render("assets/demos/ddsp_electric_bass.pt", f0b, lob, dev)
         sf.write(out / "perform_bass_neural.wav", yb, SR)
         print("articulation × neural electric bass -> perform_bass_neural.wav")

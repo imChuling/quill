@@ -67,6 +67,8 @@ def _clean_notes(lst, limit=4000):
         vel = int(n.get("vel", 100))
         art = str(n.get("art", "pluck"))[:16]
         out.append({"midi": midi, "start": round(start, 4), "len": round(ln, 4), "vel": min(127, max(1, vel)), "art": art})
+        if n.get("legato") is True and art == "vibrato":
+            out[-1]["legato"] = True
     return out
 
 
@@ -126,7 +128,7 @@ def clean_session(raw):
 
 
 class BridgeSessionMixin:
-    SESSION_PATH = None  # set in __init__ (needs ROOT); tests override
+    SESSION_PATH = None  # None: ROOT/assets/session.json; tests override
 
     def _session_path(self):
         if self.SESSION_PATH is not None:

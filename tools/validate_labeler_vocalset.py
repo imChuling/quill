@@ -1,16 +1,18 @@
 """Labeler validation on real data: VocalSet singing technique labels vs classify_articulation.
 
-The vibrato / straight technique subsets of VocalSet (Wilkins et al., ISMIR 2018):
-each file is sung with one technique -> file-level ground truth. Runs the full production pipeline (extract_style's
-segment_notes automatic segmentation + event_trajectories + classify_articulation) and reports:
+Uses the vibrato and straight technique subsets of VocalSet (Wilkins et al.,
+ISMIR 2018). Each file is sung with one technique, which gives file-level
+ground truth. The labelling pipeline (extract_style's segment_notes,
+event_trajectories, classify_articulation) runs end to end and reports:
 
   - note level: fraction of notes labelled vibrato in vibrato files vs in straight files
-  - file level: accuracy of majority-vote classification (vibrato-note fraction within the file > threshold -> vibrato)
+  - file level: accuracy of majority vote (vibrato-note fraction within the file > threshold -> vibrato)
 
-Singing is a cross-domain test (the library is designed for instruments): attack scoops may trigger slide,
-so per the paper's criterion slide is counted separately and not merged into plain.
+Singing is a cross-domain test, since the library is designed for instruments.
+Attack scoops may trigger slide, so, following the paper, slide is counted
+separately and not merged into plain.
 
-    conda run -n mt python tools/validate_labeler_vocalset.py \
+    python tools/validate_labeler_vocalset.py \
         --vocalset $QUILL_DATASETS/vocalset/FULL
 
 Outputs: checkpoints/eval/labeler_validation_vocalset.json
@@ -31,10 +33,10 @@ MIN_DUR = 0.25  # same criterion as the synthetic validation: notes shorter than
 
 
 def _segment_stable_notes(f0, f0_times, min_dur=0.35, tol_semi=0.5, smooth_s=0.31):
-    """Validation-side segmentation: a 0.3s median filter flattens vibrato (5-6Hz, period 0.17-0.2s), then stable pitch segments are taken.
+    """Segmentation for this validation: a 0.3 s median filter flattens vibrato (5 to 6 Hz, period 0.17 to 0.2 s), then stable pitch segments are taken.
 
-    production's segment_notes is tuned for instruments (its silence floor triggers falsely on breath/breathy voice),
-    while the goal here is to isolate the labeler: segmentation uses the smoothed track, labelling still uses the production pipeline on the raw audio.
+    segment_notes is tuned for instruments, and its silence floor triggers falsely on breath and breathy voice.
+    To isolate the labeler, segmentation uses the smoothed track, while labelling runs the usual pipeline on the raw audio.
     """
     semi = 12.0 * np.log2(np.maximum(f0, 1e-6) / 440.0) + 69.0
     n = len(semi)
@@ -60,7 +62,7 @@ def _segment_stable_notes(f0, f0_times, min_dur=0.35, tol_semi=0.5, smooth_s=0.3
             start, ref = j, v
         elif start is not None:
             ref = 0.95 * ref + 0.05 * v
-    # drop 50ms at each end (transition frames), then filter out segments that are too short
+    # drop 50 ms at each end (transition frames), then drop segments that are too short
     out = []
     for a, b in notes:
         a, b = a + 0.05, b - 0.05
@@ -177,8 +179,8 @@ def main():
         )
         print(f"  file-level majority-vote accuracy: {file_acc:.2f} ({len(per_file)} files)")
 
-    # ---- Cross-domain threshold analysis: separability of the discriminative feature (pitch range, vibrato periodicity gate) ----
-    # the production threshold 30c is calibrated for instruments; straight singing naturally wobbles by 50-90c -> report AUC and the optimal threshold.
+    # ---- Cross-domain threshold analysis: separability of the pitch range feature under the vibrato periodicity gate ----
+    # the 30c threshold is calibrated for instruments, and straight singing naturally wobbles by 50 to 90c. Report AUC and the optimal threshold.
     y_true, y_score = [], []
     for pf in file_rows:
         is_vib = pf["tech"] == "vibrato"

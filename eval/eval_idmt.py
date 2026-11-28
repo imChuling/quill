@@ -1,9 +1,9 @@
-"""IDMT-SMT-Guitar formal evaluation: FR-6 dual criteria (stage 8, brought forward).
+"""IDMT-SMT-Guitar evaluation of articulation classification.
 
 Three-way ablation: rule tree vs random forest vs MERT probe, macro F1 + confusion matrix on the public IDMT set.
-Exit criteria (product plan success metrics): rule tree macro F1≥0.7 / MERT probe≥0.8.
+Targets: rule tree macro F1 ≥ 0.7, MERT probe ≥ 0.8.
 
-The dataset must be downloaded manually (Fraunhofer IDMT-SMT-Guitar, several GB); a friendly message is shown when missing.
+The dataset must be downloaded manually (Fraunhofer IDMT-SMT-Guitar, several GB); a clear message is shown when it is missing.
 Usage:
   python -m eval.eval_idmt --root /path/to/IDMT-SMT-GUITAR_V2 [--mert] [--max-files 40]
 """
@@ -117,7 +117,7 @@ def main(argv=None):
 
     results = {}
 
-    # rule tree: **classify grouped by file** (avoids cross-file t_on collisions being misjudged as strum: event onsets in many files
+    # rule tree: classify per file (avoids cross-file t_on collisions being misjudged as strum: event onsets in many files
     # are concentrated at 0.2-2.5s, and mixing them all together would trip the same-window strum rule).
     present = set(true)  # label space actually present in the dataset
     by_file = defaultdict(list)
@@ -191,7 +191,7 @@ def main(argv=None):
             + (f"  (target≥{tgt}{flag})" if tgt else "")
         )
     print(f"Confusion matrix plots -> {DEMO_DIR}/idmt_confusion_*.png")
-    print("Criteria (product plan): rule tree≥0.7 / MERT probe≥0.8")
+    print("Targets: rule tree≥0.7 / MERT probe≥0.8")
     return 0
 
 

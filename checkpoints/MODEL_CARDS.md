@@ -3,13 +3,8 @@
 This file describes every checkpoint and behavior library used in the ISMIR 2026 LBD
 paper, so that the paper's numbers can be traced. None of them is published.
 
-| File | Why it is not published |
-|---|---|
-| `ddsp_urmp_vn_12k.pt`, `ddsp_urmp_tpt_12k.pt` | derived from URMP (see the distribution policy below) |
-| `urmp_vn_trajectories.npz`, `urmp_tpt_trajectories.npz` | derived from URMP |
-| `behavior_distilled.pt`, `vibrato_model.pt` | trained on URMP-derived data |
-| `ddsp_glass.pt`, `glass_style.npz` | derived from the decent\|SAMPLES Wine Glasses library, whose license does not clearly allow training on it or sharing the result |
-| `ddsp_guitarset.pt`, `guitarset_trajectories.npz` | derived from GuitarSet (CC BY 4.0); held back because the guitar model does not sound good enough |
+The README section *Checkpoints* gives the reason for each, and *Reproduce the paper*
+explains how to rebuild them.
 
 ## DDSP timbre models
 
@@ -40,7 +35,7 @@ spectral loss.
 
 - **Source**: decent|SAMPLES Wine Glasses, a free sample library: twelve rubbed takes across three glasses, plus one fishbowl
 - **Training data**: about 82 s of mono 16 kHz audio
-- **Steps**: 12,000
+- **Steps**: 6,000, keeping the weights with the best validation loss (step 3,250)
 - **Published**: no; the sample library's license does not clearly allow training on it or sharing the result
 - **SHA-256**: `b718be519aee9e87271ad7ebbe8810b76179f55a8555d6189c02b88cc396151f`
 
@@ -60,12 +55,12 @@ spectral loss.
 An optional student that refines a retrieved trajectory. It predicts a correction to the
 retrieved 4×48 trajectory, learned from MIDI-DDSP renders.
 
-- **Architecture**: residual MLP, 201 → 256 → 256 → 192 (a 9-D note condition plus the
+- **Architecture**: residual MLP, 201-256-256-192 (a 9-D note condition plus the
   flattened retrieved trajectory in, a 4×48 correction out), 166,848 parameters
 - **Teacher**: MIDI-DDSP violin model (expression and synthesis generators)
 - **Training data**: 1,916 note-level trajectory pairs from 24 GuitarSet solo MIDI files
   rendered by the teacher. Split by source file, 19 for training and 5 for validation. The
-  URMP violin library is used only as the retrieval prototype, not as teacher data.
+  URMP violin library serves only as the retrieval prototype.
 - **Result**: on held-out files, trajectory error against the teacher is 1.74 ± 0.13 times
   lower than retrieval alone, over five seeds. There is no listening evaluation.
 - **License**: weights CC BY-NC 4.0; MIDI-DDSP is Apache 2.0
@@ -79,7 +74,7 @@ retrieved 4×48 trajectory, learned from MIDI-DDSP renders.
 An optional model that synthesizes vibrato from parameters instead of using the retrieved
 pitch curve. The app uses retrieval by default.
 
-- **Architecture**: MLP 12 → 64 → 32 → 8. Input: pitch, duration, gaps, phrase flags,
+- **Architecture**: MLP 12-64-32-8. Input: pitch, duration, gaps, phrase flags,
   articulation and instrument. Output: rate, depth, onset and a 5-point depth envelope.
 - **Training data**: vibrato-labeled notes from URMP violin, URMP cello and GuitarSet guitar
   libraries; plain notes are included with a target depth of zero
@@ -93,19 +88,38 @@ pitch curve. The app uses retrieval by default.
 - **Published**: no
 - **SHA-256**: `79b6f544502e8b8d893ae9d18ba5211cf5d866c04ce4b64934ad918304635405`
 
+### vibrato_model_dedup.pt
+
+A retrained version for the grouped re-validation above. The app still loads the paper
+version.
+
+- **Architecture**: same MLP, 12-64-32-8
+- **Training data**: URMP violin with duplicated tracks dropped (1,173 vibrato and 4,262
+  plain notes) and GuitarSet guitar (599 vibrato and 12,115 plain). No cello library was
+  available. Targets are clipped to the output range (depth up to 25 cents); about 19% of
+  the GuitarSet vibrato-labeled notes exceed it, mostly bends and pitch-tracking errors.
+- **Training**: 300 epochs, Adam at 1e-3, seed 0, all deduplicated notes (`tools/train_vibrato.py`)
+- **Validation**: 5-fold cross-validation, grouped by piece (URMP) or player (GuitarSet).
+  On held-out vibrato notes the model does not beat the per-instrument median: violin depth
+  error 2.12 against 2.17 cents and rate 0.65 against 0.65 Hz; guitar depth 5.54 against
+  5.82 cents and rate 1.42 against 1.46 Hz. Every 95% interval of the difference includes
+  zero. Plain notes get a depth of 0.00 cents.
+- **Difference from the paper version**: 0.43 cents in depth and 0.08 Hz in rate on
+  average, on violin vibrato notes
+- **License**: CC BY-NC 4.0
+- **Published**: no
+- **SHA-256**: `7ff640bb417a490434cd03ecf50a4fadfcb4de4f2acf1504b739cf07a71256a3`
+
 ## Behavior libraries (npz)
 
 The file format is described in
 [`docs/behavior_library_format.md`](../docs/behavior_library_format.md).
 
-**Distribution policy (decided 2026-10-27).** URMP ships no standard license, requires every user to
-register and cite it, and says nothing about derived data. The two URMP-derived libraries
-and the models trained on them are therefore not included in this repository or its
-releases. To rebuild the libraries, register for URMP, download the separated stems with
-their `Notes_*.txt` annotations, and run
-`tools/extract_trajectories_urmp.py --inst vn|tpt --urmp <URMP root> -o <out.npz>`. This is
-the script that built the paper's files; `tests/test_urmp_extraction_rules.py` checks that its
-rules reproduce every stored label and context feature.
+URMP has no standard license, requires registration and citation, and says nothing about
+derived data, so the URMP-derived libraries are not published.
+`tools/extract_trajectories_urmp.py` is the script that built the paper's files, and
+`tests/test_urmp_extraction_rules.py` checks that its rules reproduce every stored label and
+context feature.
 
 ### urmp_vn_trajectories.npz
 

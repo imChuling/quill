@@ -1,13 +1,13 @@
 """Latency regression gate: compute time of process_block at 16-voice full load (@256/44.1k, block budget 5.8 ms).
 
 Two assertions, each covering one thing:
-  * median < 3.0 ms: catches code slowdowns. The median is insensitive to system load; measured ~2.65 ms on a quiet machine
-    (2026-10-29, M2), 1.68 ms half a year earlier.
+  * median < 3.0 ms: catches code slowdowns. The median is insensitive to system load; measured ~2.65 ms on a quiet
+    Apple M2 machine.
   * p95 < 5.8 ms (block budget): catches xrun risk. p95 is strongly affected by OS scheduling jitter,
     and under heavy load drifts from 2.7 ms to 13 ms, so it only guards the budget and is not held tighter.
 Three independent measurements, the median of each, reduce single-run jitter.
 
-Marked slow, not run in CI (no sound card in the cloud, and machine performance is not representative of this machine); locally `pytest tests/test_latency.py`.
+Marked slow and skipped in CI: runners have no sound card and their timing is not representative. Run locally with `pytest tests/test_latency.py`.
 """
 
 import statistics

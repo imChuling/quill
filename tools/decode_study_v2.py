@@ -1,12 +1,14 @@
-"""Listening test v2 answer-code decoder: pasted answer codes -> anonymous CSV.
+"""Decode v2 listening test answer codes into anonymous CSV files.
 
 Usage:
-  store the answer codes sent back by participants line by line in eval/listening/raw_codes_v2.txt (one line per participant),
-  then run: conda run -n mt python tools/decode_study_v2.py
+  Paste each participant's answer code as one line of
+  eval/listening/raw_codes_v2.txt, then run: python tools/decode_study_v2.py
 Outputs:
   eval/listening/responses_main_v2.csv
   eval/listening/responses_abx_v2.csv
-Exclusion rules per prereg_v2.md: duplicate IDs keep the first submission; participants whose code cannot be decoded are excluded entirely and reported.
+Exclusion rules follow eval/listening/prereg_v2.md. For a duplicate ID the
+first submission is kept. A participant whose code cannot be decoded is
+excluded entirely and reported.
 """
 
 import csv

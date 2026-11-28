@@ -1,4 +1,4 @@
-"""Regression for the desktop bridge's 10.14 new paths: all knobs wired to the engine, strum staggering, automatic noise floor, bake guard,
+"""Desktop bridge regressions: all knobs wired to the engine, strum staggering, automatic noise floor, bake guard,
 real-time behaviour mode (cases needing a checkpoint are skipped when it is missing). QuillBridge() opens no stream, so it is safe."""
 
 import queue
@@ -36,7 +36,7 @@ def _drain(b):
             return out
 
 
-# ---------- Knobs: every one must really act on the engine ---------- #
+# ---------- Knobs: every one must act on the engine ---------- #
 def test_knobs_reach_engine(b):
     eng = b.engine
     b.set_param("master", 0.5)
@@ -100,7 +100,129 @@ def test_bake_guards(b, tmp_path, monkeypatch):
     assert b._bake_auto_base() in ("violin", "trumpet", "guitar", "glass")
 
 
+def test_bake_launches_from_repo_and_uses_configured_output(tmp_path, monkeypatch):
+    import json
+    import subprocess
+    from unittest.mock import Mock
+
+    import soundfile as sf
+
+    import neural.neural_take as nt
+    import ui.bridge as desktop
+    from ui.bridge_capture import _publish_take
+
+    out = tmp_path / "baked tones"
+    monkeypatch.setattr(desktop, "USER_TONES", tmp_path)
+    monkeypatch.setattr(nt, "USER_DDSP_DIR", out)
+    latest = tmp_path / "_last_take_raw.wav"
+    _publish_take(latest, np.zeros(8 * 16000), 16000)
+    original = latest.read_bytes()
+    inspect_wav = sf.info
+
+    def capture_during_validation(source):
+        info = inspect_wav(source)
+        _publish_take(latest, np.full(9 * 16000, 0.25), 16000)
+        return info
+
+    monkeypatch.setattr(sf, "info", capture_during_validation)
+    launch = Mock()
+    launch.return_value.poll.return_value = None
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    bridge = QuillBridge()
+    first = bridge.bake_ddsp("test glass", "glass", steps=1)
+    assert first["ok"] and first["take_s"] == 8.0
+    args = launch.call_args.args[0]
+    assert launch.call_args.kwargs["cwd"] == ROOT
+    assert args[args.index("-m") + 1] == "neural.bake_ddsp"
+    assert Path(args[args.index("--out") + 1]) == out
+    snapshot = Path(args[args.index("--wav") + 1])
+    assert latest.read_bytes() != original
+    assert snapshot.parent == Path(args[args.index("--status") + 1]).parent
+    assert snapshot.read_bytes() == original
+    assert not bridge.bake_ddsp("second", "glass")["ok"]
+    launch.assert_called_once()
+
+    # A failure to spawn the next worker must preserve the last job's result and log.
+    first_status = Path(args[args.index("--status") + 1])
+    first_status.write_text(json.dumps({"state": "done", "name": "test glass"}))
+    first_log = Path(launch.call_args.kwargs["stdout"].name)
+    first_log.write_text("completed first bake")
+    launch.return_value.poll.return_value = 0
+    previous = bridge.bake_status()
+    assert previous["state"] == "done"
+    launch.side_effect = OSError("launch denied")
+    assert not bridge.bake_ddsp("second", "glass")["ok"]
+    assert bridge.bake_status() == previous
+    assert first_log.read_text() == "completed first bake"
+    launch.side_effect = None
+    launch.return_value = Mock()
+    launch.return_value.poll.return_value = None
+    assert bridge.bake_ddsp("retry", "glass")["ok"]
+    assert bridge.bake_status()["state"] == "preparing"
+    assert bridge._bake["status"] != first_status
+
+
 # ---------- Real-time behaviour mode ---------- #
+def test_released_strum_callback_cannot_start_a_note_or_steal_its_repress(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    b = QuillBridge()
+    b.set_param("strum", 1.0)
+    _drain(b)
+    timers = []
+
+    def timer(_delay, fire):
+        t = Mock(fire=fire)
+        timers.append(t)
+        return t
+
+    monkeypatch.setattr(bridge_mod.threading, "Timer", timer)
+    monkeypatch.setattr(bridge_mod, "time", SimpleNamespace(perf_counter=lambda: 1.0))
+    b.record_start()
+    for m in [60, 64, 67]:
+        b.note_on(m, 90)
+    for m in [60, 64, 67]:
+        b.note_off(m)
+    stale, = timers
+    stale.cancel.assert_called_once()
+    # Force the race in which a cancelled callback already woke up.
+    stale.fire()
+    assert all(n["midi"] != 67 for n in b.record_poll()["notes"])
+    b.note_on(67, 91, "strum")
+    stale.fire()
+    timers[-1].fire()
+    b.note_off(67)
+    assert [n["vel"] for n in b.record_stop() if n["midi"] == 67] == [91]
+    events = [(i * 0.05, *ev) for i, ev in enumerate(_drain(b))]
+    audio = b.engine.render_offline(events, 2.0)
+    assert np.max(np.abs(audio[-b.engine.sr // 10:])) < 1e-6
+    assert not any(v.active for v in b.engine.pool)
+
+
+def test_external_cc1_updates_engine_and_recorded_behavior(monkeypatch):
+    from mido import Message
+
+    from runtime.midi_in import MidiInput
+
+    b = QuillBridge()
+    b._live_behavior, b._live_ready, b._live_on_t, b._live_dur = "violin", True, {}, 0.8
+    monkeypatch.setattr(b, "_live_ctl", lambda *args, **kwargs: (np.ones(8), np.ones(8), 250.0))
+    midi = MidiInput()
+    midi.queue = bridge_mod._MidiRouter(b)
+    b.record_start()
+    for depth, pitch in [(127, 60), (0, 62)]:
+        midi._on_message(Message("control_change", control=1, value=depth))
+        midi._on_message(Message("note_on", note=pitch, velocity=90))
+        midi._on_message(Message("note_off", note=pitch))
+        events = _drain(b)
+        assert events[0].kind == "vibrato"
+        b.engine._apply_event(events[0])
+        assert b.engine._vib_st == depth / 127
+    assert [n["art"] for n in b.record_stop()] == ["vibrato", "pluck"]
+    assert not midi.error_flag
+
+
 @needs_ckpt
 def test_live_behavior_control_stream(b):
     r = b.set_live_behavior("nope", wait=True)
@@ -119,13 +241,15 @@ def test_live_behavior_control_stream(b):
     assert b._live_art_label("slide", 60) == 2
     b.set_param("vibdepth", 0.3)
     _drain(b)
-    f0, amp, fps = b._live_ctl(62, 100, "pluck", -1)
+    ctl = b._live_ctl(62, 100, "pluck", -1)
+    f0, amp, fps = ctl[:3]
     assert fps == 250.0 and len(f0) == len(amp) == int(max(0.8, b._live_dur) * 250)
     assert amp.max() == pytest.approx(1.0) and amp.min() > 0.0
     nom = 440.0 * 2 ** ((62 - 69) / 12)
-    assert abs(1200 * np.log2(f0[-1] / nom)) < 1.0  # last frame back at nominal
+    if len(ctl) == 3:  # fallback hands a centred final frame to the engine LFO
+        assert abs(1200 * np.log2(f0[-1] / nom)) < 1.0
     assert np.abs(1200 * np.log2(f0 / nom)).max() < 60.0
-    f0s, amps, _ = b._live_ctl(64, 100, "legato", 62)
+    f0s, amps, _ = b._live_ctl(64, 100, "legato", 62)[:3]
     assert len(f0s) == len(f0)
     b.set_live_behavior(None)
 
@@ -155,7 +279,7 @@ def test_live_behavior_event_kinds(b):
 
 @needs_ckpt
 def test_live_phrase_renders_without_bursts(b):
-    """Offline reproduction of the same event stream: no high-frequency bursts at note changes and key release (the two bugs fixed in two rounds of 10.14 ear tests)."""
+    """Offline reproduction of the same event stream: no high-frequency bursts at note changes or key release (both were past regressions)."""
     b.set_live_behavior("violin", wait=True)
     b._held, b._onsets = [], []
     _drain(b)
@@ -202,3 +326,54 @@ def test_rapid_behavior_switch_no_crash(b):
     b.set_live_behavior("violin", wait=True)
     assert b.live_behavior_status()["ready"]
     b.set_live_behavior(None)
+
+
+def test_live_hold_continues_measured_cycle_across_handoff():
+    from scipy.ndimage import gaussian_filter1d
+    from scipy.signal import butter, find_peaks, hilbert, sosfiltfilt
+
+    from neural.neural_take import ConditionedNN
+    from runtime.engine import Event
+
+    b = QuillBridge()
+    t = np.linspace(0, 1, 48)
+    tr = np.zeros((1, 4, 48), np.float32)
+    tr[0, 0] = 22 * np.sin(2 * np.pi * 6 * t)
+    b._live_src = (ConditionedNN([[69, 1, 1, 1, 1, 1, 1]], tr), "sustain")
+    b._live_behavior, b._live_ready, b._live_on_t, b._live_dur = "test", True, {}, 0.88
+    b.engine.vib_rate_hz = 2
+    b.vibrato(0.6)
+    b.note_on(69, 100, "pluck")
+    attack = _drain(b)
+    for ev in attack:
+        b.engine._apply_event(ev)
+    v = b.engine._note2voice[69]
+    end = (len(v._ctl_f0) - 1) / v._ctl_fps
+
+    def pitch_curve():
+        return np.array([1200 * np.log2(v._ctl_at(round(s * v.sr))[0] / 440)
+                         for s in np.arange(end - 0.45, end + 0.46, 0.004)])
+
+    cents = pitch_curve()
+    peaks, _ = find_peaks(cents, prominence=8)
+    rates = 250 / np.diff(peaks)
+    assert len(rates) >= 3 and np.all(abs(rates - 6) < 0.8)
+    assert np.max(np.abs(np.diff(cents))) < 5
+    assert 0.85 < np.std(cents[-100:]) / np.std(cents[:100]) < 1.15
+    b.engine._apply_event(Event("vibrato", -1, 0, 0, -1))
+    assert np.max(abs(pitch_curve()[-90:])) < 0.01
+    b.note_off(69)
+    for ev in _drain(b):
+        b.engine._apply_event(ev)
+    assert 69 not in b.engine._note2voice
+
+
+    # Verify the rendered waveform as well: a second engine LFO on top of the
+    # retrieved stream would escape assertions on _ctl_at alone.
+    sr = b.engine.sr
+    audio = b.engine.render_offline([(0, *ev) for ev in attack] + [(2.3, "off", 69)], 2.9)
+    fundamental = sosfiltfilt(butter(3, [330, 560], fs=sr, btype="bandpass", output="sos"), audio)
+    hz = gaussian_filter1d(np.gradient(np.unwrap(np.angle(hilbert(fundamental)))) * sr / (2 * np.pi), sr * 0.004)
+    for lo, hi in [(0.20, end), (end + 0.1, 2.2)]:
+        peaks, _ = find_peaks(hz[round(lo * sr):round(hi * sr)], prominence=1.5)
+        assert len(peaks) >= 3 and abs(sr / np.median(np.diff(peaks)) - 6) < 0.6

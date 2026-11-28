@@ -3,12 +3,12 @@
 Input: raw_codes_v2.txt (answer codes, one line per participant) + study_v2_manifest.json
 Output: listening_stats_v2.json + a reconciliation table in the terminal (the paper's numbers follow this)
 
-Preregistered rules (prereg_v2.md, finalised 2026-08-09):
+Preregistered rules (prereg_v2.md):
 - M1/M2/M4/M6 one-sided binomial (direction: M1->v0, M2->labeled, M4->diff, M6->diff); M3 two-sided.
 - M5 paired Wilcoxon (Quill v0 = stimulus 0 vs MIDI-DDSP = stimulus 7).
-- ABX: unsure excluded from accuracy but the count is reported; X1–X6 pooled one-sided binomial;
+- ABX: unsure excluded from accuracy but the count is reported; X1 to X6 pooled one-sided binomial;
   per-trial binomial + Bonferroni (0.05/8); per-participant accuracy + Wilcoxon vs 0.5.
-  X7/X8 reported separately, not pooled with X1–X6.
+  X7/X8 reported separately, not pooled with X1 to X6.
 - duplicate IDs: the first submission is kept; participants whose code cannot be decoded are excluded entirely and reported.
 
 Run: python3 eval/listening/analyze_study_v2.py

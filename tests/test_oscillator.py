@@ -196,7 +196,7 @@ class TestGainInterpolation:
 
 
 class TestPhaseAccumulationPrecision:
-    """D1: accumulated phase error < 1e-6 rad after 1s at constant frequency."""
+    """Accumulated phase error < 1e-6 rad after 1s at constant frequency."""
 
     def test_1s_phase_error_fundamental(self):
         K = 1
@@ -240,7 +240,7 @@ class TestPhaseAccumulationPrecision:
 
 
 class TestVariableFrequencyPrecision:
-    """D1: instantaneous frequency of the linear ramp within a variable-frequency block matches expectation."""
+    """Instantaneous frequency of the linear ramp within a variable-frequency block matches expectation."""
 
     def test_linear_ramp_instantaneous_freq(self):
         K = 1
@@ -285,7 +285,7 @@ class TestVariableFrequencyPrecision:
 
 
 class TestNyquistRampPrecision:
-    """D1: exact attenuation of the Nyquist fade-out."""
+    """Exact attenuation of the Nyquist fade-out."""
 
     def test_ramp_factor_matches_formula(self):
         f0 = NYQ - RAMP_HZ * 0.5

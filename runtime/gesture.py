@@ -202,18 +202,38 @@ class GestureInterpreter:
         Piano-roll playback, export and web rendering all share this one function.
         """
         seq = sorted(notes, key=lambda x: float(x["start"]))
-        evs, prev = [], -1
-        for nt, off in zip(seq, self.strum_offsets(seq)):
+        starts = [float(nt["start"]) + offset for nt, offset in zip(seq, self.strum_offsets(seq))]
+        evs = []
+        # Only the latest attack on a pitch owns its release. Visit actual onsets
+        # (including strum offsets), but take the slide source from score order.
+        pending = {}
+        for i in sorted(range(len(seq)), key=starts.__getitem__):
+            nt = seq[i]
             m, v = int(nt["midi"]), int(nt.get("vel", 100))
             art = nt.get("art", "pluck")
-            t0 = float(nt["start"]) + off
+            t0 = starts[i]
             t1 = t0 + float(nt["len"])
-            if art == "slide" and prev >= 0:
-                evs.append((t0, "slide", m, v, self._slide_dur(v), prev))
-            elif art == "legato" and prev >= 0:
-                evs.append((t0, "legato", m, v, self.legato_dur, prev))
+            gesture = "legato" if nt.get("legato") is True else art
+            prev = int(seq[i - 1]["midi"]) if i else -1
+            source = pending.get(prev)
+            # Older takes round onset and duration separately to 0.0001 s.
+            handoff = (gesture in ("legato", "slide") and source is not None
+                       and source[0] == i - 1 and t0 <= source[1] + 0.000100001)
+            if handoff:
+                del pending[prev]
+            if m in pending:
+                _, end = pending.pop(m)
+                evs.append((min(end, t0), "off", m, 0, 0.0, -1))
+            if handoff:
+                glide_s = self._slide_dur(v) if gesture == "slide" else self.legato_dur
+                evs.append((t0, gesture, m, v, glide_s, prev))
             else:
                 evs.append((t0, "on", m, v, 0.0, -1))
-            evs.append((t1, "off", m, 0, 0.0, -1))
-            prev = m
+            vibrato = art == "vibrato"
+            if vibrato or (handoff and seq[i - 1].get("art") == "vibrato"):
+                evs.append((t0, "note_vibrato", m, v, float(vibrato), -1))
+            pending[m] = (i, t1)
+        for m, (_, end) in pending.items():
+            evs.append((end, "off", m, 0, 0.0, -1))
+        evs.sort(key=lambda ev: ev[0])
         return evs

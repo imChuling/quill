@@ -1,11 +1,12 @@
-"""E1 Step 1: Export Quill behavior controls (f0 + loudness) for each melody.
+"""Cross-comparison with MIDI-DDSP, step 1: export Quill behavior controls.
 
-Runs in the `mt` conda environment. Outputs {melody}_f0.npy and {melody}_loudness.npy
-for use by tools/mididdsp_render.py (which runs in the mididdsp environment).
+Writes {melody}_f0.npy and {melody}_loudness.npy for each eval melody to
+checkpoints/eval/e1_quill_controls/. tools/mididdsp_render.py reads them in
+the separate MIDI-DDSP environment.
 
 Usage:
-    conda run -n mt python tools/e1_export_quill_controls.py
-    conda run -n mt python tools/e1_export_quill_controls.py --no-slide
+    python tools/e1_export_quill_controls.py
+    python tools/e1_export_quill_controls.py --no-slide
 """
 
 import argparse
@@ -66,7 +67,7 @@ def main():
 
     melodies = strip_slides(MELODIES) if args.no_slide else MELODIES
     if args.no_slide:
-        print("--no-slide: art=2 → art=0")
+        print("--no-slide: art=2 -> art=0")
 
     ck = CKPT / "ddsp_urmp_vn_12k.pt"
     tr = CKPT / "urmp_vn_trajectories.npz"

@@ -1,13 +1,23 @@
-"""Quantitative evaluation: turn the three core claims into numbers.
+"""Quantitative evaluation behind the paper's main claims.
 
-  1. Controllability: articulation condition -> fraction of output audio that actually exhibits that articulation (control fidelity matrix)
-     After rendering, f0 is re-extracted with pyin and vibrato (3.5-9Hz micro oscillation) and slide (net drift) are measured per note.
-  2. Decoupling: 2×2 transfer matrix; f0 micro-dynamics distance should cluster by "behaviour source",
-     MFCC timbre distance should cluster by "timbre source": orthogonal axes = quantitative proof of decoupling.
-  3. Data efficiency: control fidelity curve as the behaviour library grows from 50 to full size.
+Seven experiments on four test melodies:
+  1. Controllability: for each articulation label, the fraction of notes whose
+     f0 control signal shows that articulation. Vibrato is 3.5 to 9 Hz pitch
+     oscillation; slide is net pitch drift.
+  2. Decoupling: behaviour × timbre transfer matrix. Pitch micro-dynamics
+     distance should cluster by behaviour source, MFCC distance by timbre
+     source.
+  3. Data efficiency: control fidelity as the violin library grows from 50
+     notes to the full 7582.
+  4. Audio-level check of experiment 1, with f0 re-extracted by pYIN.
+  5. Paired counterfactual: the same note rendered with a vibrato and a plain
+     label.
+  6. Post-processing ablation of experiment 5 over label_processing modes.
+  7. Glass × violin 2×2 attribution.
 
-Run (locally): cd ~/Desktop/MT/project/quill && conda run -n mt python tools/eval_quill.py
-Outputs: rendered audio under checkpoints/eval/ + eval_results.json + terminal tables
+Run: python tools/eval_quill.py
+Outputs: rendered audio and eval_results.json under checkpoints/eval/, and
+terminal tables
 """
 
 import json
@@ -108,7 +118,7 @@ class Renderer:
         self.vn_feats, self.vn_trajs = d["features"], d["trajectories"]
 
     def render(self, score, timbre="violin", behavior=None, source="v0", nn_override=None):
-        """source: v0 (retrieval) / v1 (generative) / flat (no behaviour). Returns (audio, note_bounds_sec)."""
+        """source: "flat" (no behaviour) or "v0" (retrieval). Returns (audio, note_bounds_sec)."""
         from neural.perform import control_from_behavior
 
         behavior = behavior or timbre
@@ -159,7 +169,7 @@ class Renderer:
 
 # ---- Per-note f0 analysis ---- #
 def analyze(audio, bounds):
-    """pyin f0 extraction -> per note {micro_rms(cents), rate(Hz), drift(cents), rng(cents)}"""
+    """Extract f0 with pyin and return per note {vib_energy, rate (Hz), drift (cents), total_rms (cents)}."""
     import librosa
 
     hop = 160  # 100 fps
@@ -169,11 +179,11 @@ def analyze(audio, bounds):
     t_f = np.arange(len(f0)) * hop / SR
     good = ~np.isnan(f0)
     if good.sum() < 4:
-        return [{"micro_rms": 0, "rate": 0, "drift": 0, "rng": 0}] * len(bounds)
+        return [{"vib_energy": 0.0, "rate": 0.0, "drift": 0.0, "total_rms": 0.0}] * len(bounds)
     f0i = np.interp(t_f, t_f[good], f0[good])
 
     out = []
-    TRIM = 5  # drop 50ms at each end (5 frames @100fps), filtering f0 jumps in note transitions
+    TRIM = 5  # drop 50 ms at each end (5 frames at 100 fps) to skip f0 jumps at note transitions
     F_RATE = 100  # pyin frame rate
     for t0, t1 in bounds:
         if (t1 - t0) < 0.3:
@@ -188,7 +198,7 @@ def analyze(audio, bounds):
             continue
         cents = 1200 * np.log2(seg / (np.median(seg) + 1e-9) + 1e-12)
 
-        # frequency-domain vibrato detection: Hann-windowed FFT -> 3.5-9Hz band energy
+        # vibrato detection: energy in the 3.5 to 9 Hz band of a Hann-windowed FFT
         win = np.hanning(len(cents))
         spec = np.abs(np.fft.rfft((cents - cents.mean()) * win))
         freqs = np.fft.rfftfreq(len(cents), d=1.0 / F_RATE)
@@ -200,7 +210,7 @@ def analyze(audio, bounds):
             rate = float(freqs[vib_band][int(np.argmax(spec[vib_band]))])
         else:
             rate = 0.0
-        # net drift: median of the first 1/4 -> median of the last 1/4
+        # net drift: median of the last 1/4 minus median of the first 1/4
         q = max(2, len(cents) // 4)
         drift = float(np.median(cents[-q:]) - np.median(cents[:q]))
         total_rms = float(np.sqrt((cents**2).mean()))
@@ -218,10 +228,10 @@ def is_slide(a):
 
 # ---- Experiment 1: control fidelity (control-signal-level analysis) ---- #
 def analyze_control(f0_np, score):
-    """Analyse the f0 control signal (250Hz) directly before DDSP, unaffected by DDSP audio quality.
-    Uses the middle 60% of each note, avoiding the crossfade overlap and the start/end transitions."""
+    """Analyse the 250 Hz f0 control signal before DDSP, so DDSP audio quality does not enter.
+    Uses the middle 60% of each note to avoid the crossfade overlap and the note transitions."""
     FPS_CTRL = 250
-    CF = 5  # crossfade frames of control_from_behavior (20ms@250Hz); overlaps accumulate and must be aligned
+    CF = 5  # crossfade frames of control_from_behavior (20 ms at 250 Hz); overlaps accumulate and must be aligned
     out = []
     t_frame = 0
     prev_T = None
@@ -229,8 +239,8 @@ def analyze_control(f0_np, score):
         T = max(4, int(dur * FPS_CTRL))
         if prev_T is not None:
             t_frame -= min(CF, prev_T // 2, T // 2)  # overlap in sync with control_from_behavior
-        # vibrato/plain take the middle 60% (avoiding crossfade + attack/release);
-        # a slide happens at the note head (slide-in over the first 40%), so the head only skips the crossfade (~24ms).
+        # vibrato/plain use the middle 60%, avoiding crossfade, attack and release.
+        # A slide happens at the note head (slide-in over the first 40%), so only the crossfade (~24 ms) is skipped there.
         margin = max(12, T // 5)
         i0 = t_frame + (6 if art == 2 else margin)
         i1 = t_frame + T - margin
@@ -251,7 +261,7 @@ def analyze_control(f0_np, score):
         vib_e = float(np.sqrt((spec[vib_band] ** 2).sum() / Nc**2))
         total_rms = float(np.sqrt((cents**2).mean()))
         q = max(2, len(cents) // 4)
-        # start from the first 4 frames of the window (not the median of the first 1/4): a fast slide finishes within 80ms, and a long-window median would swallow it
+        # start from the first 4 frames of the window. A fast slide finishes within 80 ms, and a median over the first 1/4 would hide it.
         qh = max(2, min(4, len(cents) // 8))
         drift = float(np.median(cents[-q:]) - np.median(cents[:qh]))
         out.append(
@@ -261,7 +271,7 @@ def analyze_control(f0_np, score):
 
 
 class RandSameLabel:
-    """Ablation baseline: label filtering ✓ context retrieval ✗: random trajectory from the same-label pool."""
+    """Ablation baseline with label filtering and no context retrieval: a random trajectory from the same-label pool."""
 
     def __init__(self, nn, seed=42):
         self.nn = nn
@@ -277,7 +287,7 @@ class RandSameLabel:
 
 
 class NNNoLabel:
-    """Ablation baseline: label filtering ✗ context retrieval ✓: whole-library 6-D nearest neighbour, labels ignored."""
+    """Ablation baseline with context retrieval and no label filtering: 6-D nearest neighbour over the whole library."""
 
     def __init__(self, nn):
         self.nn = nn
@@ -294,8 +304,8 @@ def exp1_controllability(R):
 
     results = {}
     ablations = {"nn_nolabel": NNNoLabel(R.nns["violin"])}
-    # the v1 (VAE)/v2 (parametric) baseline models were removed in a code cleanup; their historical numbers are kept in
-    # checkpoints/eval/eval_results.json (the unpaired comparison in Sec.2 of the paper cites that archive)
+    # The v1 (VAE) and v2 (parametric) baselines were removed from the code. Their earlier numbers remain in
+    # checkpoints/eval/eval_results.json, which the unpaired comparison in Sec. 2 of the paper cites.
     for source in ["v0", "nn_nolabel"]:
         vib_es, plain_es, slide_drifts = [], [], []
         slide_ok, slide_n = 0, 0
@@ -306,7 +316,7 @@ def exp1_controllability(R):
                 notes, beh_model, pitch_glide=False, envelope="sustain", traj_gain=1.0
             )
             f0_np = f0.numpy()[0, :, 0]
-            # also render and save audio (for ear tests; ablation baselines only do control-level analysis)
+            # also render and save audio for listening (ablation baselines are analysed at control level only)
             if source == "v0":
                 audio, bounds = R.render(score, source=source)
                 sf.write(str(OUT / f"{mname}_{source}.wav"), audio, SR)
@@ -342,7 +352,7 @@ def exp1_controllability(R):
             f"slide hits {slide_ok}/{slide_n}"
         )
 
-    # rand_label ablation: 100 random seeds, report the distribution instead of a single point (single-seed conclusions are unreliable)
+    # rand_label ablation: report the distribution over 100 random seeds, since a single seed is unreliable
     from neural.perform import control_from_behavior
 
     rand_contrasts = []
@@ -400,7 +410,7 @@ def timbre_sig(audio):
 
 
 def exp2_decoupling(R):
-    insts = list(R.models.keys())  # violin / guitar / cello (only those with a checkpoint)
+    insts = list(R.models.keys())  # violin / trumpet / guitar (only those with a checkpoint)
     n = len(insts)
     print(f"\n=== Experiment 2: behaviour × timbre decoupling ({n}×{n}, lyrical+folk pooled) ===")
     bsig, tsig = {}, {}
@@ -417,9 +427,9 @@ def exp2_decoupling(R):
     def dist(sig, k1, k2):
         return float(np.mean([np.linalg.norm(a - b) for a, b in zip(sig[k1], sig[k2])]))
 
-    # for each cross-instrument combination (behB, timT) run a double test:
-    #   behaviour distance (to the same-behaviour diagonal bB×bT) < behaviour distance (to the same-timbre diagonal tB×tT) -> behaviour follows the behaviour source
-    #   timbre distance (to the same-timbre diagonal tB×tT) < timbre distance (to the same-behaviour diagonal bB×bT) -> timbre follows the timbre source
+    # for each cross-instrument cell (behB, timT) run two tests:
+    #   behaviour distance to the same-behaviour diagonal bB×bT < to the same-timbre diagonal tB×tT -> behaviour follows the behaviour source
+    #   timbre distance to the same-timbre diagonal tB×tT < to the same-behaviour diagonal bB×bT -> timbre follows the timbre source
     results, ok = {}, 0
     total = 0
     for beh in insts:
@@ -454,13 +464,13 @@ def exp2_decoupling(R):
 
 # ---- Experiment 3: behaviour library size curve ---- #
 def exp3_datacurve(R):
-    """Control-signal-level analysis (same criterion as experiment 1): unaffected by DDSP audio quality/pyin re-extraction noise."""
+    """Control-signal analysis with the same criterion as experiment 1, free of DDSP quality and pyin noise."""
     from neural.neural_take import ConditionedNN
     from neural.perform import control_from_behavior
 
     print("\n=== Experiment 3: behaviour library size -> control fidelity (control-signal level) ===")
     sizes = [50, 150, 500, 1500, 7582]
-    n_seeds = 8  # subsampling is noisy (retrieval hits are random with a small library), average over several seeds
+    n_seeds = 8  # small libraries make retrieval hits random, so average over several subsampling seeds
     curve = []
     for n in sizes:
         c_list, s_list, v_list, p_list = [], [], [], []
@@ -508,8 +518,8 @@ def exp3_datacurve(R):
 
 # ---- Experiment 4: audio-level articulation validation (pYIN re-extraction) ---- #
 def exp4_audio_controllability(R):
-    """Run pYIN on the rendered WAVs and measure vibrato band energy per note,
-    verifying that the control-signal-level contrast still holds at the audio end."""
+    """Run pYIN on the rendered WAVs and measure vibrato band energy per note.
+    Checks that the control-signal contrast still holds in the audio."""
     print("\n=== Experiment 4: audio-level articulation validation (pYIN re-extraction) ===")
     results = {}
     for source in ["v0", "flat"]:
@@ -554,10 +564,10 @@ def _bootstrap_median_ci(arr, n_boot=10000, alpha=0.05):
 
 
 def exp5_paired_counterfactual(R):
-    """For every note of every melody, render once with a vibrato and once with a plain label,
-    and compare vib_energy pairwise -> removes duration/pitch/position confounds.
-    Uses log-ratio + epsilon to keep all predefined eligible notes (no outcome-dependent exclusion);
-    on the audio side the torch seed is reset before each melody pair to guarantee the same DDSP noise realisation."""
+    """Render every note of every melody once with a vibrato and once with a plain label,
+    and compare vib_energy pairwise. Pairing removes duration, pitch and position confounds.
+    A log-ratio with epsilon keeps all predefined eligible notes, so no exclusion depends on the outcome.
+    For audio, the torch seed is reset before each melody pair so both renders share the DDSP noise."""
     from neural.perform import control_from_behavior
 
     print("\n=== Experiment 5: paired counterfactual (same note vibrato vs plain, control-signal level + audio level) ===")
@@ -635,8 +645,8 @@ def exp5_paired_counterfactual(R):
         "audio_bootstrap_ci95": [round(audio_ci[0], 2), round(audio_ci[1], 2)],
         "audio_n": len(audio_logr),
         "audio_gt1": audio_gt1,
-        # per-melody median ratio: notes share melodic context (the item CI has pseudo-replication),
-        # and there are only 4 clusters, so per-melody values are reported directly for readers to judge robustness
+        # per-melody median ratio: notes share melodic context, so the item CI is pseudo-replicated.
+        # With only 4 clusters, per-melody values are reported directly so readers can judge consistency.
         "control_per_melody": {
             m: round(float(2 ** np.median(v)), 2) for m, v in ctrl_by_mel.items() if v
         },
@@ -649,10 +659,10 @@ def exp5_paired_counterfactual(R):
     return results
 
 
-# ---- Experiment 6: post-processing attribution ablation (paired counterfactual × three post-processing modes) ---- #
+# ---- Experiment 6: post-processing ablation (paired counterfactual × three label_processing modes) ---- #
 def exp6_processing_ablation(R):
-    """Answers "does the contrast come from retrieval or from hand-written filtering": the same paired counterfactual protocol,
-    comparing label_processing = none (retrieval as is) / uniform (uniform processing) / full (complete)."""
+    """Tests whether the contrast comes from retrieval or from hand-written filtering.
+    Same paired counterfactual protocol, with label_processing = none (retrieval as is), uniform, or full."""
     from neural.perform import control_from_behavior
 
     print("\n=== Experiment 6: post-processing attribution (paired counterfactual, control-signal level) ===")
@@ -698,8 +708,8 @@ def exp6_processing_ablation(R):
         arr = np.array(logr)
         med = float(2 ** np.median(arr))
         ci = tuple(float(2**x) for x in _bootstrap_median_ci(arr))
-        # melody level: paired median ratio per melody (notes share melodic context, the item CI has pseudo-replication,
-        # 4 clusters are not enough for a stable cluster bootstrap -> report per-melody values directly)
+        # melody level: notes share melodic context, so the item CI is pseudo-replicated, and
+        # 4 clusters are too few for a stable cluster bootstrap. Report per-melody values directly.
         per_mel = {m: round(float(2 ** np.median(v)), 2) for m, v in by_melody.items() if v}
         results[mode] = {
             "paired_median_ratio": round(med, 2),
@@ -716,10 +726,10 @@ def exp6_processing_ablation(R):
     return results
 
 
-# ---- Experiment 7: glass×violin 2×2 formal attribution ---- #
+# ---- Experiment 7: glass×violin 2×2 attribution ---- #
 def exp7_glass_2x2(R):
-    """glass/violin two-asset 2×2: the behaviour signature follows the behaviour source, the timbre signature follows the timbre source.
-    All cells are shifted up an octave (glass's natural range), and the envelope is uniformly sustain for comparability."""
+    """Glass/violin 2×2: the behaviour signature should follow the behaviour source and the timbre signature the timbre source.
+    All cells are shifted up an octave (the natural glass range) and use the sustain envelope for comparability."""
     from neural.ddsp import DDSP
     from neural.neural_take import ConditionedNN
     from neural.perform import control_from_behavior
@@ -741,8 +751,8 @@ def exp7_glass_2x2(R):
     TR = 12
     bsig, tsig = {}, {}
     for mname in ["lyrical", "folk"]:
-        # slide notes become plain: the glass library has no slide pool, ConditionedNN would silently fall back to the whole library,
-        # and slides are mostly rebuilt by hand-written rules -> keeping them would contaminate the attribution of the "behaviour swap"
+        # slide notes become plain. The glass library has no slide pool, so ConditionedNN would silently fall back to the whole
+        # library, and slides are mostly rebuilt by hand-written rules. Keeping them would confound the behaviour swap.
         score = [(m + TR, d, 0 if a == 2 else a) for (m, d, a) in MELODIES[mname]]
         for beh in ["glass", "violin"]:
             for tim in ["glass", "violin"]:

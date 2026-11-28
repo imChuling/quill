@@ -8,7 +8,7 @@ A behavior library is an `.npz` file that records how each note in a set of reco
 |---|---|---|---|
 | `trajectories` | `(N, 4, 48)` | float32 | Performance trajectories, time-normalized to 48 frames per note |
 | `features` | `(N, 6)` or `(N, 7)` | float32 | Context vectors for nearest-neighbor retrieval |
-| `confidence` | `(N, 4)` | float32 | Per-dimension confidence (0–1), from extraction quality |
+| `confidence` | `(N, 4)` | float32 | Per-dimension confidence from 0 to 1, from extraction quality |
 | `meta` | scalar | str (JSON) | Per-note metadata as JSON array |
 | `traj_keys` | `(4,)` | str | Trajectory dimension names: `['pitch', 'energy', 'brightness', 'noise']` |
 | `format_version` | scalar | str | `"1.0"` |
@@ -66,7 +66,7 @@ Each entry in the `meta` JSON array contains:
 | `note_idx` | int | Note index within the track |
 | `midi` | float | Detected MIDI pitch |
 | `dur` | float | Duration in seconds |
-| `art` | int | Articulation label (0/1/2) — may be absent |
+| `art` | int | Articulation label (0/1/2); may be absent |
 
 ## Loading example
 

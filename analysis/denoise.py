@@ -22,23 +22,23 @@ def spectral_gate(
     y = np.asarray(y, dtype=np.float64)
     f, t, Z = stft(y, fs=sr, nperseg=n_fft, noverlap=n_fft - hop, padded=True)
     mag = np.abs(Z)  # [F, T]
-    # pass through when there is no learnable noise floor: if the whole segment is continuous sound, the "quietest frames" are still signal and the threshold would suppress real harmonics.
-    # criterion: if the level of the quietest 15% of frames is not clearly below a typical frame (<-10dB), there is no true noise floor;
-    # noise in a steady sustained note is masked by the signal anyway, no denoising needed.
+    # Pass through when there is no noise floor to learn. If the whole segment is sustained sound, the quietest frames are still signal and the threshold would suppress real harmonics.
+    # Test: the quietest 15% of frames must sit clearly below a typical frame (about -10 dB) for a true noise floor to exist.
+    # Noise under a steady sustained note is masked by the signal anyway.
     frame_rms = np.sqrt((mag**2).mean(axis=0)) + 1e-12
     kq = max(2, int(len(frame_rms) * 0.15))
     floor_lvl = float(np.median(np.sort(frame_rms)[:kq]))
     if floor_lvl > 0.3 * float(np.median(frame_rms)):
         return np.asarray(y, dtype=np.float32)
-    # noise profile: per-bin median of the quietest 15% of frames (robust; still finds a relative floor when the whole segment is voiced)
+    # noise profile: per-bin median of the quietest 15% of frames
     k = max(2, int(mag.shape[1] * 0.15))
     quiet = np.sort(mag, axis=1)[:, :k]
     prof = np.median(quiet, axis=1, keepdims=True) + 1e-12
     thr = prof * (1.2 + 1.3 * strength)  # threshold rises with strength
-    # soft mask: 0.5 at the threshold, smooth transition over ±soft (sigmoid in dB)
+    # soft mask: 0.5 at the threshold, sigmoid transition in dB
     ratio_db = 20.0 * np.log10(np.maximum(mag, 1e-12) / thr)
     mask = 1.0 / (1.0 + np.exp(-ratio_db / 3.0))
-    # time-frequency smoothing (3x3 box) prevents isolated bins toggling = musical noise
+    # time-frequency smoothing (3x3 box) stops isolated bins toggling, which sounds like musical noise
     m = mask
     m = (m + np.roll(m, 1, 1) + np.roll(m, -1, 1)) / 3.0
     m = (m + np.roll(m, 1, 0) + np.roll(m, -1, 0)) / 3.0

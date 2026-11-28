@@ -1,1 +1,1 @@
-"""Quill evaluation and acceptance scripts."""
+"""Quill evaluation scripts."""

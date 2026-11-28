@@ -1,14 +1,17 @@
-"""Generate the cross-instrument style identity ABX listening page (audio embedded as base64).
+"""Build the cross-instrument ABX listening page for playing-style identity.
 
-Design: each question gives a Reference (performer A, instrument X),
-      then two Candidates (both with the instrument Y timbre):
-        - one uses A's style library
-        - one uses B's style library
-      Question: which candidate's playing style is closer to the reference?
+Each question gives a Reference (performer A on instrument X) and two
+Candidates, both rendered with the timbre of instrument Y:
+  - one uses A's style library
+  - one uses B's style library
+Listeners pick the Candidate whose playing style is closer to the Reference.
+If they choose A's style significantly often, style stays identifiable
+across instruments.
 
-If listeners significantly choose the A-style, style remains identifiable across instruments.
+Reads rendered clips from checkpoints/eval/ and writes a single HTML page
+with base64-embedded audio to checkpoints/abx_study.html.
 
-Run: cd ~/Desktop/MT/project/quill && conda run -n mt python tools/build_abx_study.py
+Run from the repository root: python tools/build_abx_study.py
 """
 
 import base64
@@ -27,7 +30,7 @@ random.seed(2026)
 # candidate_match = A-style on instrument Y (correct answer)
 # candidate_foil = B-style on instrument Y
 TRIALS = [
-    # Q1: violin behavior is the "style" — can you recognize it on trumpet?
+    # Q1: violin behavior is the "style". Can you recognize it on trumpet?
     (
         "Q1",
         EV / "x_lyrical_viB_viT.wav",  # ref: violin behavior × violin timbre
@@ -43,7 +46,7 @@ TRIALS = [
         EV / "x_folk_trB_trT.wav",
         "The Reference is a violin performance. Both Candidates have a trumpet timbre. Whose playing style is closer to the Reference?",
     ),
-    # Q3: trumpet behavior — can you recognize it on violin?
+    # Q3: trumpet behavior. Can you recognize it on violin?
     (
         "Q3",
         EV / "x_lyrical_trB_trT.wav",  # ref: trumpet behavior × trumpet timbre
@@ -51,7 +54,7 @@ TRIALS = [
         EV / "x_lyrical_viB_viT.wav",  # foil: violin behavior × violin timbre
         "The Reference is a trumpet performance. Both Candidates have a violin timbre. Whose playing style is closer to the Reference?",
     ),
-    # Q4: folk melody, trumpet → violin
+    # Q4: folk melody, trumpet to violin
     (
         "Q4",
         EV / "x_folk_trB_trT.wav",
@@ -59,7 +62,7 @@ TRIALS = [
         EV / "x_folk_viB_viT.wav",
         "The Reference is a trumpet performance. Both Candidates have a violin timbre. Whose playing style is closer to the Reference?",
     ),
-    # Q5: guitar behavior — recognize on violin?
+    # Q5: guitar behavior. Recognize it on violin?
     (
         "Q5",
         EV / "x_lyrical_guB_guT.wav",  # ref: guitar behavior × guitar timbre
@@ -67,7 +70,7 @@ TRIALS = [
         EV / "x_lyrical_viB_viT.wav",  # foil: violin behavior × violin timbre
         "The Reference is a guitar performance. Both Candidates have a violin timbre. Whose playing style is closer to the Reference?",
     ),
-    # Q6: violin behavior — recognize on guitar?
+    # Q6: violin behavior. Recognize it on guitar?
     (
         "Q6",
         EV / "x_folk_viB_viT.wav",
@@ -125,7 +128,7 @@ def main():
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Quill Listening Test II — Playing Style Identification (about 10 minutes)</title>
+<title>Quill Listening Test II: Playing Style Identification (about 10 minutes)</title>
 <style>
   body {{ font-family: -apple-system, sans-serif; max-width: 720px; margin: 2em auto;
          padding: 0 1em; line-height: 1.6; }}
@@ -139,7 +142,7 @@ def main():
 </style>
 </head>
 <body>
-<h2>Quill Listening Test II — Playing Style Identification</h2>
+<h2>Quill Listening Test II: Playing Style Identification</h2>
 <div class="info">
 <p><strong>Please wear headphones.</strong> Each question has three audio clips:</p>
 <ul>

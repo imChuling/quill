@@ -1,15 +1,16 @@
-"""Build an articulation library (style library) from a recording in one command: wav in, npz out.
+"""Build a style library (articulation library) from one recording: wav in, npz out.
 
     python tools/extract_style.py input.wav -o my_style.npz
 
-The output format is exactly the same as urmp_vn_trajectories.npz (usable directly by NeuralTake/ConditionedNN):
+The output format matches urmp_vn_trajectories.npz, so NeuralTake/ConditionedNN can load it directly:
   features(N,7): midi, dur, prev_gap, next_gap, is_first, is_last, articulation
   trajectories(N,4,48), confidence(N,4), meta(json), traj_keys
 
-Difference from tools/extract_trajectories_urmp.py (the URMP library build script): there are no ground-truth note annotations,
-so note segmentation is fully automatic (monophonic assumption):
-  librosa onset(backtrack) ∪ pyin f0 jump boundaries -> note segments;
-  articulation labels use the same heuristics (vibrato = back-and-forth oscillation, slide = large one-way displacement).
+Unlike tools/extract_trajectories_urmp.py, there are no ground-truth note
+annotations, so note segmentation is automatic and assumes a monophonic input:
+  librosa onset(backtrack) ∪ pyin f0 jump boundaries -> note segments.
+Articulation labels use the same heuristics (vibrato = back-and-forth
+oscillation, slide = large one-way displacement).
 """
 
 import argparse
@@ -27,14 +28,14 @@ from analysis.tplib import _TRAJ_KEYS, event_trajectories
 ART_PLAIN, ART_VIBRATO, ART_SLIDE = 0, 1, 2
 ART_NAMES = {0: "plain", 1: "vibrato", 2: "slide"}
 
-F0_HOP = 256  # pyin hop (high time resolution, more accurate f0 jump boundaries)
+F0_HOP = 256  # pyin hop (fine time resolution gives more accurate f0 jump boundaries)
 MIN_NOTE_DUR = 0.10  # segments shorter than this are dropped (seconds)
-PITCH_SPLIT_SEMI = 0.7  # if adjacent stable pitches differ by more than this many semitones -> add a boundary besides the onsets
-STABLE_FRAMES = 4  # the pitch must be stable for this many consecutive frames to count as a "new note" (prevents vibrato being chopped up)
+PITCH_SPLIT_SEMI = 0.7  # adjacent stable pitches further apart than this (semitones) add a boundary besides the onsets
+STABLE_FRAMES = 4  # frames of stable pitch needed to count as a "new note" (keeps vibrato from being chopped up)
 
 
 def classify_articulation(pitch_traj_cents, confidence):
-    """The same rules as extract_trajectories_urmp.py (keeps labels consistent across libraries)."""
+    """Same rules as extract_trajectories_urmp.py, so labels stay consistent across libraries."""
     if confidence < 0.5:
         return ART_PLAIN
     p = pitch_traj_cents
@@ -68,7 +69,7 @@ def track_f0(y, sr):
 def segment_notes(y, sr, f0, f0_times):
     """Monophonic note segmentation: onset boundaries ∪ f0 step-jump boundaries -> [(t_on, t_off, midi)].
 
-    Onsets catch re-attacks (pluck/bow change/staccato); f0 jumps catch legato note changes (which onset detection misses).
+    Onsets catch re-attacks (pluck, bow change, staccato). f0 jumps catch legato note changes, which onset detection misses.
     """
     import librosa
 
@@ -102,8 +103,8 @@ def segment_notes(y, sr, f0, f0_times):
             prev_stable = stable
 
     # unvoiced segments (energy floor) as note-end candidates.
-    # floor = peak -35dB (10% of the global peak is too high for a separated stem, 44% of frames would be misjudged as silent);
-    # and it must stay below the floor for SILENCE_FRAMES consecutive frames to count as real silence (prevents vibrato/bow-change dips from cutting the note tail).
+    # floor = peak -35 dB. A floor at 10% of the global peak is too high for a separated stem (44% of frames would read as silent).
+    # The level must stay below the floor for SILENCE_FRAMES consecutive frames, so vibrato or bow-change dips do not cut the note tail.
     rms = librosa.feature.rms(y=y, hop_length=512)[0]
     rms_t = librosa.frames_to_time(np.arange(len(rms)), sr=sr, hop_length=512)
     floor = float(np.max(rms)) * 10 ** (-35 / 20) if rms.size else 0.0
@@ -148,7 +149,7 @@ def extract(wav_path, out_path, verbose=True):
     if verbose:
         print(f"{Path(wav_path).name}: {total_dur:.1f}s audio, {len(notes)} notes segmented")
     if not notes:
-        raise SystemExit("no notes found — is the recording monophonic and pitched?")
+        raise SystemExit("no notes found: is the recording monophonic and pitched?")
 
     feats, trajs, confs, meta = [], [], [], []
     art_counts = {0: 0, 1: 0, 2: 0}

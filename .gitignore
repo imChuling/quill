@@ -5,7 +5,7 @@ __pycache__/
 .pytest_cache/
 .ipynb_checkpoints/
 
-# generated demos/snapshots/libraries (keep directory placeholders, no large binaries)
+# generated demos, snapshots and libraries
 assets/demos/*.wav
 assets/demos/*.png
 assets/demos/*.tplib
@@ -13,14 +13,16 @@ assets/snapshots/*.npz
 assets/libraries/*.tplib
 !assets/**/.gitkeep
 
-# report build outputs
+# report builds
 docs/report/*.pdf
 
-# stage 3 golden-file regression baseline (for daily local comparison, binaries not committed)
+# local golden-file baselines for regression checks
 eval/golden/*.npy
 
 # OS
 .DS_Store
+
+# user recordings
 assets/recordings/**/*.wav
 assets/recordings/**/*.mp3
 assets/recordings/**/*.m4a
@@ -30,15 +32,15 @@ assets/recordings/**/*.flac
 assets/recordings/**/*.aac
 assets/recordings/**/*.ogg
 
-# RAVE models/exports (large, research material stored elsewhere)
+# large local model files
 assets/rave/
-# demo archive and training weights (large; release weights are published separately)
+# demo archive and training weights
 assets/demos/_archive/
 assets/demos/*.pt
-# user timbre library (generated at runtime)
+# user timbres created at runtime
 assets/user_tones/
 
-# large training/evaluation outputs (models, dataset slices, rendered audio) are not committed
+# models, dataset slices and rendered audio
 /checkpoints/
 !checkpoints/MODEL_CARDS.md
 !checkpoints/eval/eval_results.json
@@ -51,11 +53,11 @@ assets/user_styles/
 assets/user_tones/
 
 
-# E2 FAD render outputs (large wav sets + run-time JSON)
+# FAD evaluation renders
 eval/fad_output/
 eval/guitar_test/
 
-# rebuildable evaluation caches
+# evaluation caches
 results/atlas/snaps/
 
 # LaTeX build outputs
@@ -64,28 +66,31 @@ docs/ismir_lbd_2026/*.log
 docs/ismir_lbd_2026/*.blg
 docs/ismir_lbd_2026/missfont.log
 
-# Poster iterations, large PNGs
+# large local artwork
 artifacts/
 
-# DDSP bake outputs (runtime-generated)
+# DDSP models baked in the app
 assets/user_ddsp/
 
-# Branding assets (large images, managed outside git)
+# branding source files
 assets/branding/
 
-# Demo AB test wav directories
+# A/B listening renders
 assets/demos/ab_*/
 
 
-# default timbre snapshot: both the app and the tests depend on it, so it must ship with the repo (134 KB)
+# default timbre snapshot, needed by the app and the tests
 !assets/snapshots/synth_pad.npz
 
-# runtime state (per machine, never committed)
+# per-machine app state
 assets/session.json
 assets/takes/
 
-# legacy front-end: local build output and env never tracked
+# retired web front end
 legacy/companion/dist/
 legacy/companion/.env
 legacy/companion/node_modules/
 legacy/companion_dist/
+
+# behavior distillation weights (run metadata is tracked)
+/plan_d/checkpoints/*.pt

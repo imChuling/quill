@@ -1,19 +1,25 @@
-"""Labeler validation: MIDI-DDSP controlled rendering -> per-note ground truth vs classify_articulation output.
+"""Labeler validation: MIDI-DDSP controlled renders give per-note ground truth for classify_articulation.
 
-Data is generated on NBE_1 by export_labeler_validation.py (each piece × vibrato ∈ {0.0,0.3,0.6}
-re-rendered in full, synthesis noise seeds matched across levels), synced to --data-dir and run locally:
+The input data are MIDI-DDSP renders made with a separate export script that
+is not part of this repository. Each piece is re-rendered in full at vibrato ∈
+{0.0, 0.3, 0.6}, with synthesis noise seeds matched across levels.
+--data-dir holds manifest.json and the per-render f0 and ground-truth files:
 
-    conda run -n mt python tools/validate_labeler.py --data-dir <dir>
+    python tools/validate_labeler.py --data-dir <dir>
 
-The scoring path is identical to production (the per-segment calls of extract_style.extract):
-  event_trajectories(y, sr, t_on, t_off) → classify_articulation(pitch_traj, conf)
-note boundaries use the ground truth (isolating the labeler from the segmenter); the segmenter is tested separately.
+Scoring uses the same per-segment calls as extract_style.extract:
+  event_trajectories(y, sr, t_on, t_off) -> classify_articulation(pitch_traj, conf)
+Note boundaries come from the ground truth, which isolates the labeler from
+the segmenter. The segmenter is tested separately.
 
 Ground-truth mapping: vibrato=0.0 -> expect plain; vibrato=0.6 -> expect vibrato.
-The 0.3 level is a sensitivity reference (the vibrato ceiling of natural renders is ~0.32), reported separately and not counted in the main metric.
+The 0.3 level is a sensitivity reference (natural renders reach a vibrato
+level of about 0.32). It is reported separately and not counted in the main metric.
 
-Manipulation check: the 3.5–9Hz modulation band energy of the rendered f0 must rise monotonically with the vibrato
-parameter, otherwise that piece's control is invalid (the teacher does not obey the control), and it is excluded from the main metric and reported.
+Manipulation check: the 3.5 to 9 Hz modulation band energy of the rendered f0
+must rise monotonically with the vibrato parameter. If it does not, the
+teacher did not follow the control for that piece, and the piece is excluded
+from the main metric and reported.
 
 Outputs: checkpoints/eval/labeler_validation.json
 """
@@ -34,7 +40,7 @@ MIN_DUR_FULL = 0.25  # notes shorter than one vibrato cycle do not count toward 
 
 
 def mod_band_energy(f0_hz, fps=FRAME_RATE, lo=3.5, hi=9.0):
-    """f0 (Hz frame sequence) -> 3.5–9Hz band energy after cents detrending (for the manipulation check, same criterion as the paper)."""
+    """3.5 to 9 Hz band energy of an f0 sequence (Hz) after cents detrending, as in the paper's manipulation check."""
     hz = np.asarray(f0_hz, np.float64)
     hz = hz[hz > 20]
     if len(hz) < int(fps * 0.3):
@@ -63,8 +69,8 @@ def main():
     manifest = json.loads((data_dir / "manifest.json").read_text())
     print(f"{len(manifest)} renders in manifest")
 
-    # ---- Manipulation check: per-note paired f0 modulation band energy (note: the whole piece cannot be used:
-    # the note change rate at 130-200BPM itself falls in the 3.5-9Hz band and would swamp the vibrato signal) ----
+    # ---- Manipulation check: per-note paired f0 modulation band energy. The whole piece cannot be used, because
+    # the note change rate at 130 to 200 BPM itself falls in the 3.5 to 9 Hz band and would swamp the vibrato signal ----
     mel_level_energy = {}
     gt_notes_by_mel = {}
     for rec in manifest:
@@ -85,7 +91,7 @@ def main():
             float(np.nanmedian(energies)) if energies else np.nan
         )
     valid_melodies = set()
-    print("\nManipulation check (median per-note 3.5-9Hz band energy of long notes, must rise monotonically with the level):")
+    print("\nManipulation check (median per-note 3.5 to 9 Hz band energy of long notes, must rise monotonically with the level):")
     for name, by_level in sorted(mel_level_energy.items()):
         levels = sorted(by_level)
         vals = [by_level[l] for l in levels]
@@ -182,7 +188,7 @@ def main():
     )
 
     # ---- Threshold-free analysis: feature separability (0.0 vs 0.6, long notes) ----
-    # production rule = sign_changes>=4 AND rng>=30c; 30c is calibrated on URMP violin (±50-100c),
+    # production rule = sign_changes>=4 AND rng>=30c. 30c is calibrated on URMP violin (±50 to 100c),
     # while the MIDI-DDSP 0.6 level is a gentle vibrato (±25c). Report feature AUC and the optimal threshold.
     pos = subset(0.6, MIN_DUR_FULL)
     neg = subset(0.0, MIN_DUR_FULL)

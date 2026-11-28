@@ -1,12 +1,10 @@
 """Piano-roll export (MIDI / WAV / neural WAV), metronome and recording (Bridge mixin).
 
-Recording uses arm/disarm on the engine event queue: while recording the queue logs (t, event), record_poll pairs the logged events
+Recording uses timestamped events from the engine queue. record_poll pairs the logged events
 into notes for live display in the piano roll, and record_stop pairs them and aligns the first note to 0.
 """
 
 from __future__ import annotations
-
-import time
 
 
 class BridgeExportMixin:
@@ -32,7 +30,7 @@ class BridgeExportMixin:
             except Exception as e:
                 return {"ok": False, "msg": str(e)[:80]}
         if not notes:
-            return {"ok": False, "msg": "Nothing to export — record or draw notes first"}
+            return {"ok": False, "msg": "Nothing to export. Record or draw notes first."}
         if not path:
             return {"ok": False, "msg": "No path"}
         try:
@@ -89,28 +87,34 @@ class BridgeExportMixin:
 
     @staticmethod
     def _pair(log, end_t):
-        """Event stream -> notes: on/slide/legato=start, off=end."""
-        ART = {"on": "pluck", "slide": "slide", "legato": "legato"}
+        """Pair sounding notes. A voice handoff ends its source even if the key stays down."""
+        ART = {"on": "pluck", "ctl": "pluck", "slide": "slide", "legato": "legato", "ctl_legato": "legato"}
         notes, open_ = [], {}
 
         def close(m, t):
-            t0, v0, a0 = open_.pop(m)
+            t0, v0, a0, joined_vibrato = open_.pop(m)
             notes.append(
                 {
                     "midi": m,
                     "start": round(t0, 4),
-                    "len": round(max(0.05, t - t0), 4),
+                    "len": round(max(0.05, round(t, 4) - round(t0, 4)), 4),
                     "vel": v0,
                     "art": a0,
+                    **({"legato": True} if joined_vibrato else {}),
                 }
             )
 
         for t, ev in log:
             m = int(ev.note)
-            if ev.kind in ART and m >= 0:
+            if ev.kind in ("slide", "legato", "ctl_legato") and ev.note2 in open_:
+                close(ev.note2, t)
+            art = ART.get(ev.kind)
+            if ev.kind in ("ctl", "ctl_legato") and isinstance(ev.value, str):
+                art = ev.value
+            if art is not None and m >= 0:
                 if m in open_:
                     close(m, t)
-                open_[m] = (t, int(ev.vel) or 100, ART[ev.kind])
+                open_[m] = (t, int(ev.vel) or 100, art, ev.kind == "ctl_legato" and art == "vibrato")
             elif ev.kind == "off" and m in open_:
                 close(m, t)
         for m in list(open_):
@@ -119,14 +123,11 @@ class BridgeExportMixin:
         return notes
 
     def record_poll(self):
-        if not self._q.rec:
-            return {"notes": [], "t": 0.0}
-        now = time.perf_counter() - self._q._t0
-        return {"notes": self._pair(list(self._q.log), now), "t": round(now, 4)}
+        log, elapsed = self._q.snapshot()
+        return {"notes": self._pair(log, elapsed), "t": round(elapsed, 4)}
 
     def record_stop(self):
-        log = self._q.disarm()
-        end_t = log[-1][0] if log else 0.0
+        log, end_t = self._q.snapshot(stop=True)
         notes = self._pair(log, end_t)
         if notes and notes[0]["start"] > 0:
             t0 = notes[0]["start"]

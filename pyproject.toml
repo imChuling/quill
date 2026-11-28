@@ -78,12 +78,12 @@ line-length = 100
 select = ["E", "F", "W", "I", "UP", "B", "SIM"]
 ignore = [
     "E501",   # line too long (handled by formatter)
-    "E701",   # multiple statements on one line (colon) — compact state enums
-    "E702",   # multiple statements on one line (semicolon) — DSP parameter blocks
-    "E731",   # lambda assignment — common in DSP callbacks
-    "E741",   # ambiguous variable name (l/I/O) — standard in DSP/math code
+    "E701",   # multiple statements on one line (colon): compact state enums
+    "E702",   # multiple statements on one line (semicolon): DSP parameter blocks
+    "E731",   # lambda assignment: common in DSP callbacks
+    "E741",   # ambiguous variable name (l/I/O): standard in DSP/math code
     "B905",
-    "SIM105", # suppressible-exception — try/except pass is clear enough
+    "SIM105", # suppressible-exception: try/except pass is clear enough
 ]
 
 [tool.ruff.lint.isort]

@@ -1,4 +1,4 @@
-"""Fast contract tests for the cloud render service (10.15 regression): /status capability fields, swapping built-in behaviour libraries,
+"""Fast contract tests for the render service: /status capability fields, swapping built-in behaviour libraries,
 captured tone × behavior, rejecting unknown timbres/behaviours. TestClient runs in memory, directories point to tmp."""
 
 import importlib

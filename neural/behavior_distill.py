@@ -4,9 +4,9 @@ The two systems sit on opposite sides of a small, versioned ``.npz`` contract.
 MIDI-DDSP (TensorFlow/Python 3.8) is only needed by the exporter; Quill
 training and inference remain NumPy/PyTorch.
 
-The student predicts a correction to a real retrieved trajectory rather than a
-trajectory from scratch, which preserves Quill's non-parametric prior while
-letting MIDI-DDSP's expression generator teach systematic refinements.
+The student predicts a correction to a real retrieved trajectory. This keeps
+Quill's non-parametric prior and lets MIDI-DDSP's expression generator teach
+systematic refinements.
 """
 
 from __future__ import annotations
@@ -145,8 +145,8 @@ def raw_teacher_to_dataset(
 
     ``pitch`` and ``energy`` match Quill's residual definitions exactly.
     ``brightness`` is the log2 harmonic-centroid residual.  ``noise`` is the
-    log10 RMS residual of DDSP's filtered-noise magnitudes, a documented proxy
-    rather than waveform spectral flatness.  The DDSP renderer consumes pitch and
+    log10 RMS residual of DDSP's filtered-noise magnitudes, a proxy for
+    waveform spectral flatness.  The DDSP renderer consumes pitch and
     energy; brightness and noise feed decoders that accept the extra channels.
     """
     raw = validate_raw_teacher(raw_path)
@@ -290,7 +290,7 @@ def load_teacher_dataset(path) -> dict[str, np.ndarray]:
 
 
 class PrototypeRetriever:
-    """Conditioned nearest-neighbour prior used by both training and inference."""
+    """Conditioned nearest-neighbor prior used by both training and inference."""
 
     use_art = True
 

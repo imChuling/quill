@@ -36,7 +36,7 @@ runtime:
   channels: 1
   noise_level: 0.5         # per-voice noise-side mix ratio
   attack_fade_ms: 20.0     # harmonic fade-in overlap (overlaps attack grain playback)
-  steal_fade_ms: 4.0       # fast fade-out on voice stealing (3–5 ms)
+  steal_fade_ms: 4.0       # fast fade-out on voice stealing (3 to 5 ms)
   nyquist_ramp_hz: 600.0   # gain soft fade-out width for harmonics crossing Nyquist
   attack_grain_table_s: 2.0  # precomputed noise table length (seconds)
 

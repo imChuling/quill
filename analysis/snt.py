@@ -1,12 +1,12 @@
 """SNT residual decomposition: split the SMS residual further into transient + stochastic layers.
 
-SMS (Serra-Smith 1990) only splits the signal into harmonic + stochastic; the broadband attack transient (the "click" of a pick/lips/bow hair)
+SMS (Serra-Smith 1990) only splits the signal into harmonic + stochastic. The broadband attack transient (the "click" of a pick, lips or bow hair)
 is neither harmonic nor stationary, and forcing it into the stochastic layer pollutes the noise floor (heard as a "hum"). The residual after harmonic
 subtraction is separated with median filtering (Fitzgerald 2010 / Driedger HPSS):
-  - median along time -> time-stationary component = stochastic noise floor
-  - median along frequency -> broadband time-local component = transient
-giving three layers S (sinusoidal) + N (stochastic) + T (transient). This module does not change the default synthesis path: it provides the separation tool
-and lets eval/residual_quality.py quantify "the residual really is noise-like".
+  - median along time: the time-stationary component, i.e. the stochastic noise floor
+  - median along frequency: the broadband time-local component, i.e. the transient
+This gives three layers S (sinusoidal) + N (stochastic) + T (transient). The default synthesis path does not use this module. It provides the separation
+and lets eval/residual_quality.py check that the residual is noise-like.
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ def transient_stochastic_split(
 def spectral_flatness(
     x, sr: int = _SR, n_fft: int = 2048, fmin: float = 200.0, fmax: float = 8000.0
 ):
-    """Wiener entropy / spectral flatness ∈ (0,1]: 1=white noise (flat), ->0=pure tone (spiky).
+    """Wiener entropy / spectral flatness ∈ (0,1]: 1=white noise (flat), near 0=pure tone (spiky).
 
     The noise floor should be highly flat; harmonic components should be low. Computed only within the signal band [fmin,fmax] (empty out-of-band bins
     would collapse the geometric mean); the floor is a relative lower bound of each frame's peak (-80dB), so empty bins do not dominate.

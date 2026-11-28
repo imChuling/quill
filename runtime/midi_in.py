@@ -1,7 +1,7 @@
 """MIDI input: mido messages -> engine event queue.
 
 The mido callback thread converts messages into `engine.Event` and puts them on a `queue.SimpleQueue`; the engine drains it with
-`get_nowait()` in the audio callback: threads communicate only through the queue, no locks in the callback. Exceptions on MIDI device
+`get_nowait()` in the audio callback. Threads communicate only through the queue, so the callback takes no locks. Exceptions on MIDI device
 hot-plug are caught, a flag is set and execution continues. mido is only imported in this module.
 """
 

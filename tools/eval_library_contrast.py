@@ -1,6 +1,6 @@
-"""B1: contrast of the library itself: pitch 3–9 Hz modulation energy of the vibrato pool vs the plain pool.
+"""Library contrast: 3 to 9 Hz pitch modulation energy of the vibrato pool vs the plain pool.
 
-Outputs: checkpoints/eval/library_contrast.json + a terminal table
+Outputs: checkpoints/eval/library_contrast.json and a terminal table
 """
 
 import json
@@ -26,7 +26,7 @@ DUR_LABELS = ["<0.3s", "0.3–0.6s", "0.6–1.0s", ">1.0s"]
 
 
 def vib_energy_48(traj_pitch, dur):
-    """Extract 3–9 Hz modulation energy from a 48-frame time-normalised pitch trajectory."""
+    """Extract 3 to 9 Hz modulation energy from a 48-frame time-normalised pitch trajectory."""
     N = len(traj_pitch)
     if N < 8 or dur < 0.1:
         return 0.0
@@ -90,7 +90,7 @@ def main():
         print(f"\n=== {lib_name} ({len(notes)} notes) ===")
 
         if not has_labels:
-            print("  no articulation labels — skipping vibrato/plain split")
+            print("  no articulation labels; skipping vibrato/plain split")
             all_ve = [n["vib_energy"] for n in notes]
             results[lib_name] = {
                 "has_labels": False,
@@ -106,7 +106,7 @@ def main():
             f"(med {overall['median_vib']:.3f}) vs "
             f"plain {overall['n_plain']} notes "
             f"(med {overall['median_plain']:.3f}) "
-            f"→ contrast {overall['contrast_ratio']:.1f}×"
+            f"-> contrast {overall['contrast_ratio']:.1f}×"
         )
 
         by_dur = []
@@ -131,7 +131,7 @@ def main():
 
     out_path = OUT / "library_contrast.json"
     out_path.write_text(json.dumps(results, indent=2, ensure_ascii=False))
-    print(f"\nSaved → {out_path}")
+    print(f"\nSaved -> {out_path}")
     return results
 
 

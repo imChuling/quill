@@ -1,7 +1,7 @@
 """MERT probe: extract embeddings from a music SSL backbone (HuggingFace `m-a-p/MERT`) + a lightweight head for articulation classification.
 
 MERTech (ICASSP 2024) paradigm: frozen backbone, only a lightweight head is trained.
-Pipeline: event audio segment -> 24kHz -> MERT 13-layer hidden states -> time mean + layer aggregation -> lightweight head classification.
+Pipeline: event audio segment, resampled to 24 kHz, MERT 13-layer hidden states, time mean and layer aggregation, then the lightweight head.
 
 Depends on transformers + torch + nnAudio; weights are downloaded automatically on first use (~95M parameters).
 Used only on the analysis side, off the real-time path.
@@ -32,7 +32,7 @@ def _load_mert():
 def mert_embed(y, sr, layers=None):
     """Audio -> MERT embedding vector.
 
-    layers=None: time mean of 13 layers then layer mean -> 768 dims (compact, less overfitting with few samples);
+    layers=None: time mean of 13 layers, then layer mean, giving 768 dims (compact, less overfitting with few samples);
     layers=list: take only the given layers (MERTech found middle layers better for technique detection, tunable) and concatenate.
     """
     import librosa

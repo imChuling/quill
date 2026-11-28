@@ -1,4 +1,4 @@
-"""Regression for the L0 control-driven mode (10.14c/g): Voice.drive / Engine.render_control / ctl_legato /
+"""Regression tests for the L0 control-driven mode: Voice.drive / Engine.render_control / ctl_legato /
 click-free release / note_on clears leftovers / formant blending for near-sinusoidal sources / knob setters.
 
 All offline with lightweight snapshots, no checkpoint or sound card needed.
@@ -41,7 +41,7 @@ def _comb_f0(y, sr, a, b, candidates=(330.0, 440.0, 294.0)):
 
 
 def _hf_burst_max(y, sr, a, b, w=0.005):
-    """Fraction of energy >4kHz in 5ms windows / median: click detector (10.14 lesson: a sample-difference metric only measures loudness fluctuation)."""
+    """Fraction of energy >4kHz in 5ms windows / median: click detector (a sample-difference metric only measures loudness fluctuation)."""
     n = int(w * sr)
     hr = []
     for s in range(int(a * sr), int(b * sr) - n, n):
@@ -74,7 +74,7 @@ def test_render_control_loud_gain_sets_dynamic_range(eng):
 
 
 def test_release_after_note_off_is_smooth(eng):
-    """After key release: amplitude decays monotonically to 0, with no full-scale last block (10.14 measured a 15× high-frequency burst)."""
+    """After key release: amplitude decays monotonically to 0, with no full-scale last block (a past regression produced a 15× high-frequency burst)."""
     sr = eng.sr
     T = int(0.8 * FPS)
     y = eng.render_control(np.full(T, 294.0), np.zeros(T), tail_s=0.4)
@@ -116,7 +116,7 @@ def test_note_on_clears_stale_control_stream(eng):
 
 
 def test_formant_blend_for_near_sine_source():
-    """When a near-sinusoidal source (centroid ≈1) is played below its f0, the 2nd harmonic must not be sampled onto the source f0 peak (10.14 "unnatural harmonics")."""
+    """When a near-sinusoidal source (centroid ≈1) is played below its f0, the 2nd harmonic must not be sampled onto the source f0 peak (heard as unnatural harmonics)."""
     snap = make_test_snapshot(f0=990.0)
     H = np.asarray(snap["H_env"], np.float32).copy()
     H[1:, :] *= 1e-3  # near pure sine: only the fundamental

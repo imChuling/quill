@@ -1,8 +1,8 @@
 """Audio/MIDI device enumeration and selection (Bridge mixin).
 
-Called by the device panel on the settings page: list_devices returns {input, output, midi, engine}, set_* take effect immediately,
-probe_input briefly opens an input stream to measure the peak. The port-name encoding issue of rtmidi on non-English macOS is undone by
-_fix_midi_name, and the original name is swapped back when opening the port.
+Used by the settings page device panel. list_devices returns {input, output, midi, engine}; set_* take effect
+immediately; probe_input briefly opens an input stream to measure the peak. _fix_midi_name repairs rtmidi's port-name
+decoding on non-English macOS, and the raw name is used again when opening the port.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from __future__ import annotations
 class BridgeDeviceMixin:
 
     def _open_midi(self, name=None):
-        """Open external MIDI input (name=None takes the first one); messages go straight into the engine queue (skipped if there is no device)."""
+        """Open an external MIDI input (name=None takes the first). Messages go straight to the engine queue; no-op without a device."""
         try:
             from runtime.midi_in import MidiInput
 
@@ -32,7 +32,7 @@ class BridgeDeviceMixin:
     @staticmethod
     def _fix_midi_name(name):
         """On non-English macOS rtmidi mis-decodes CoreMIDI's UTF-8 port names as MacRoman
-        (e.g. a Chinese 'Bluetooth' becomes 'ËìùÁâô'). Re-encoding to MacRoman and decoding as UTF-8 restores it; otherwise returned unchanged."""
+        (e.g. a Chinese 'Bluetooth' becomes 'ËìùÁâô'). Re-encoding to MacRoman and decoding as UTF-8 restores it; other names pass through."""
         if not isinstance(name, str):
             return name
         try:
@@ -49,7 +49,7 @@ class BridgeDeviceMixin:
             return []
 
     def _raw_midi_name(self, disp):
-        """Display name (fixed) -> rtmidi's original port name (opening a port must match on the original name)."""
+        """Display name (fixed) -> rtmidi's raw port name, which opening a port requires."""
         try:
             import mido
 
@@ -65,7 +65,7 @@ class BridgeDeviceMixin:
 
     # ---- Device panel ----
     def list_devices(self):
-        """Enumerate audio inputs/outputs + MIDI + engine info for the settings page to render."""
+        """Enumerate audio inputs and outputs, MIDI ports and engine info for the settings page."""
         import sounddevice as sd
 
         try:
@@ -108,7 +108,7 @@ class BridgeDeviceMixin:
         return {"ok": True}
 
     def set_output_device(self, idx):
-        """Select the output device -> restart the engine output stream on the new device (falls back to the system default on failure)."""
+        """Select the output device and restart the engine stream on it (falls back to the system default on failure)."""
         target = int(idx) if idx is not None else None
         if not self._running:
             self._out_dev = target

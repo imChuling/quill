@@ -1,4 +1,4 @@
-"""Stage 3 unit tests: ADSR time constants / velocity mapping / voice stealing / sample-accurate triggering / offline determinism."""
+"""Unit tests for ADSR time constants / velocity mapping / voice stealing / sample-accurate triggering / offline determinism."""
 
 import numpy as np
 import pytest

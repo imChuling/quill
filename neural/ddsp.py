@@ -1,8 +1,9 @@
 """Compact DDSP neural timbre core (Engel et al. ICLR 2020).
 
-A differentiable "harmonic oscillator + filtered noise" synthesiser plus a decoder (f0, loudness) -> control parameters, trained with a multi-scale
-spectral loss (MSS) to learn real time-varying harmonic/noise structure from data. The network only generates control parameters; sound is still deterministic DSP,
-fed with the articulation layer's ControlFrame (f0, loudness) at the same 250 Hz frame rate.
+A differentiable "harmonic oscillator + filtered noise" synthesizer plus a decoder (f0, loudness) -> control parameters,
+trained with a multi-scale spectral loss (MSS) to learn time-varying harmonic and noise structure from data. The network
+only produces control parameters; the sound itself comes from deterministic DSP. Input is the articulation layer's
+ControlFrame (f0, loudness) at the same 250 Hz frame rate.
 
 Depends only on torch/torchaudio; synth/runtime remain pure numpy.
 """
@@ -33,7 +34,7 @@ def _upsample(x, n):
 
 
 def _upsample_slice(x, n, s0, s1):
-    """Explicit-index version of `_upsample(x, n)[:, s0:s1]`: materialises only (s1-s0) samples, for chunked synthesis.
+    """Explicit-index version of `_upsample(x, n)[:, s0:s1]`: materializes only (s1-s0) samples, for chunked synthesis.
 
     Reproduces the sampling rule of F.interpolate(mode="linear", align_corners=False):
     sample i maps to frame coordinate t = (i + 0.5) * T / n - 0.5, clamped at both ends.
@@ -62,11 +63,11 @@ class HarmonicSynth(nn.Module):
         dist = harm_dist / (harm_dist.sum(-1, keepdim=True) + 1e-7)
         freqs = f0 * self.k  # [B,T,K] harmonic frequencies
         dist = dist * (freqs < self.sr / 2).float()  # anti-aliasing: zero harmonics above Nyquist
-        amps_f = total_amp * dist  # [B,T,K] frame level; upsampled per chunk, never materialised in full
+        amps_f = total_amp * dist  # [B,T,K] frame level; upsampled per chunk, never materialized in full
         f0_up = _upsample(f0, n)  # [B,n,1]
         phase = torch.cumsum(2 * np.pi * f0_up / self.sr, dim=1)  # [B,n,1] phase continuous over the full length
-        # amplitude and sinusoids are accumulated per sample chunk: materialising [B,n,K] in full peaks at about 1 GB for a 60 s phrase, and long phrases OOM.
-        # Upsampling uses explicit indexing (_upsample_slice), numerically identical to the full version.
+        # Accumulate per sample chunk: a full [B,n,K] tensor peaks near 1 GB for a 60 s phrase.
+        # _upsample_slice gives the same values as the full upsample.
         out = f0.new_empty(f0.shape[0], n)
         for s0 in range(0, n, self.CHUNK):
             s1 = min(n, s0 + self.CHUNK)
@@ -123,7 +124,7 @@ class DDSPDecoder(nn.Module):
     """(f0, loudness) -> (total_amp, harm_dist[K], noise_mags[N]). MLP + temporal module.
 
     temporal="gru" (default) | "transformer" (causal self-attention, only past frames, still real-time streamable).
-    The two paths are identical apart from the temporal module (input MLP / output heads / activations), for easy A/B comparison.
+    Input MLP, output heads and activations are shared, so the two differ only in the temporal module.
     """
 
     def __init__(
@@ -168,7 +169,7 @@ class DDSPDecoder(nn.Module):
         self.n_harm, self.n_noise = n_harm, n_noise
 
     def forward(self, f0, loud):
-        x = torch.cat([f0 / 500.0, loud], -1)  # coarse normalisation
+        x = torch.cat([f0 / 500.0, loud], -1)  # coarse normalization
         h = self.inp(x)
         if self.temporal == "gru":
             h, _ = self.gru(h)

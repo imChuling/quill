@@ -1,4 +1,4 @@
-"""Fast tests for the neural layer (10.15 regression): continuous retrieval, extra dimensions, post-processing, monophonisation, L0 control-driven interface.
+"""Fast tests for the neural layer: continuous retrieval, extra dimensions, post-processing, monophonisation, L0 control-driven interface.
 
 No training, no sound card. Cases needing a checkpoint are skipped when the file is missing.
 """
@@ -112,6 +112,40 @@ def test_control_from_behavior_extra_dims_shapes():
     assert br.shape == (T,) and nz.shape == (T,)
     assert abs(float(np.median(br)) - 0.3) < 0.05 and abs(float(np.median(nz)) + 0.2) < 0.05
     assert pytest.approx(0.8 * FPS, abs=6) == T
+
+
+def _switch_frames(f0, n_notes):
+    """Frames where the f0 control stream switches between the low and the high note (the boundary frame averages both and goes to the nearer one)."""
+    high = 12 * np.log2(f0.numpy()[0, :, 0] / 261.63) > 3.5
+    return np.where(np.diff(high.astype(int)) != 0)[0] + 1
+
+
+@pytest.mark.parametrize("dur", [0.125, 0.3, 0.5])
+def test_grid_lock_keeps_onsets_on_score_grid(dur):
+    n = 16
+    score = [{"midi": 60 + (i % 2) * 7, "dur": dur, "art": 0} for i in range(n)]
+    grid = np.round(np.arange(1, n) * dur * FPS).astype(int)
+
+    f0, loud = control_from_behavior(
+        score, _StubBehavior(), pitch_glide=False, envelope="sustain", grid_lock=True
+    )
+    assert f0.shape[1] == loud.shape[1] == int(round(n * dur * FPS))
+    assert np.abs(_switch_frames(f0, n) - grid).max() <= 1
+
+    # default (no grid_lock): every note starts 20 ms early and the offset accumulates, the end is about (n-1)×20 ms early
+    f0_legacy, _ = control_from_behavior(score, _StubBehavior(), pitch_glide=False, envelope="sustain")
+    drift = grid[-1] - _switch_frames(f0_legacy, n)[-1]
+    assert drift >= (n - 2) * 0.02 * FPS
+
+
+def test_grid_lock_default_off_is_unchanged():
+    score = [{"midi": 60, "dur": 0.4, "art": 0}, {"midi": 62, "dur": 0.4, "art": 1}]
+    a = control_from_behavior(score, _StubBehavior(), pitch_glide=False, envelope="sustain")
+    b = control_from_behavior(
+        score, _StubBehavior(), pitch_glide=False, envelope="sustain", grid_lock=False
+    )
+    assert np.array_equal(a[0].numpy(), b[0].numpy())
+    assert np.array_equal(a[1].numpy(), b[1].numpy())
 
 
 def test_postfx_identity_at_neutral():

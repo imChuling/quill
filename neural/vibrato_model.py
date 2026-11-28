@@ -1,17 +1,17 @@
-"""Learned vibrato model: note context → vibrato parameters → pitch trajectory.
+"""Learned vibrato model: note context -> vibrato parameters -> pitch trajectory.
 
 Architecture:
   - Input: note context (midi, log_dur, log_prev_gap, log_next_gap, is_first, is_last,
            art_onehot[3], instrument_onehot[3]) = 12 dims
-  - Output: rate (Hz), depth (cents RMS), onset_ratio (0-1), envelope (5 pts) = 8 dims
-  - Model: MLP 12 → 64 → 32 → 8
+  - Output: rate (Hz), depth (cents RMS), onset_ratio (0 to 1), envelope (5 pts) = 8 dims
+  - Model: MLP 12 -> 64 -> 32 -> 8
 
 Synthesis:
   vib(τ) = depth × envelope(τ) × sin(2π × rate × dur × τ + φ)
-  φ is random per render → different takes sound different.
+  φ is random per render, so each take sounds different.
 
 Training data: vibrato-labeled notes from URMP violin/cello + GuitarSet.
-Plain notes are included with depth=0 target (model must learn to suppress vibrato).
+Plain notes are included with a depth=0 target so the model learns when not to add vibrato.
 """
 
 from __future__ import annotations
@@ -117,13 +117,13 @@ def synth_vibrato(rate, depth, onset_ratio, envelope, dur, n_frames, phase=None,
 
     Args:
         rate: vibrato rate in Hz
-        depth: vibrato depth in cents (RMS → peak ≈ depth × √2)
-        onset_ratio: where vibrato starts (0-1 in normalized time)
+        depth: vibrato depth in cents (RMS; peak ≈ depth × √2)
+        onset_ratio: where vibrato starts (0 to 1 in normalized time)
         envelope: 5-point amplitude envelope
         dur: note duration in seconds
         n_frames: number of output frames
-        phase: random phase (None → uniform random)
-        randomness: 0–1, controls how much natural irregularity to add.
+        phase: random phase (None for uniform random)
+        randomness: 0 to 1, how much natural irregularity to add.
                     0 = pure sinusoidal, 1 = strongly irregular (human-like).
 
     Returns:
@@ -168,7 +168,7 @@ def synth_vibrato(rate, depth, onset_ratio, envelope, dur, n_frames, phase=None,
 
 
 class VibratoMLP(nn.Module):
-    """Small MLP: 12 → 64 → 32 → 8."""
+    """Small MLP: 12 -> 64 -> 32 -> 8."""
 
     def __init__(self, in_dim=12, out_dim=8):
         super().__init__()

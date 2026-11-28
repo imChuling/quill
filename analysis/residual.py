@@ -128,7 +128,7 @@ def noise_envelope(
 
     Boundary artefacts: librosa's center=True istft leaves large transients within about one harmonic window length at each end
     (the harmonic model does not match at signal start/end), and these boundary frames would dominate N_env by ~100×.
-    Countermeasures: (1) estimate the envelope only in the steady inner region excluding the start/end guard; (2) robust per-band cap at median+k·MAD.
+    Countermeasures: (1) estimate the envelope only in the steady inner region excluding the start/end guard; (2) a per-band cap at median + k·MAD.
 
     When f0_ref is given, two more cleanups (leakage from f0 jitter/amplitude fluctuation not absorbed by the steady harmonics piles up near f0,
     and played at another pitch it becomes a lump of fixed-frequency noise):
@@ -158,7 +158,7 @@ def noise_envelope(
     band_power = (fb @ power) / denom  # [n_mels, T] weighted mean power
     N_env = np.sqrt(np.maximum(band_power, 0.0))
 
-    # robust cap: single-frame transients must not dominate (median + 8·MAD)
+    # outlier cap: single-frame transients must not dominate (median + 8·MAD)
     med = np.median(N_env, axis=1, keepdims=True)
     mad = np.median(np.abs(N_env - med), axis=1, keepdims=True)
     cap = med + 8.0 * 1.4826 * mad

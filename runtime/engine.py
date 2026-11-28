@@ -5,7 +5,7 @@ feeds an event list through the same function, and is the basis for unit tests, 
 
 Real-time path constraints:
   in performance mode gc.freeze() + gc.disable(), restored on stop;
-  events carry sample timestamps and fire at sample offsets within a block, so strum's 5–15 ms offsets survive block boundaries;
+  events carry sample timestamps and fire at sample offsets within a block, so strum's 5 to 15 ms offsets survive block boundaries;
   loudness/f0 linear ramps within a block and envelope-tail clearing live in voice;
   bus nan_to_num + tanh soft limiting;
   no allocation, locks or IO in the callback; the UI and audio threads communicate only through queues and atomic reference swaps;
@@ -95,7 +95,7 @@ class Engine:
         # channel-level pitch-bend state (semitones): a new note_on must inherit it, otherwise while the wheel is pushed every new note
         # first chirps from the original pitch to the bent pitch
         self._bend_st = 0.0
-        # channel-level vibrato depth (0–1): inherited by control-driven voices at attack, the LFO takes over after the library trajectory ends
+        # channel-level vibrato depth (0 to 1): inherited by control-driven voices at attack, the LFO takes over after the library trajectory ends
         self._vib_st = 0.0
         self.error_flag = False
 
@@ -153,7 +153,8 @@ class Engine:
 
     def _apply_event(self, ev: Event):
         if ev.kind in ("on", "ctl"):
-            v = self._alloc_voice()
+            v = self._note2voice.get(ev.note) or self._alloc_voice()
+            self._pedal_sustained.discard(v)
             # if the stolen voice is still sounding, unbind its note mapping first
             if v.active and v.note in self._note2voice and self._note2voice[v.note] is v:
                 self._note2voice.pop(v.note, None)
@@ -170,9 +171,8 @@ class Engine:
             )
             v.init_bend(self._bend_st)  # inherit the channel pitch bend, applied instantly
             if ev.kind == "ctl":
+                v.set_vibrato(self._vib_st * self.vib_max_cents, self.vib_rate_hz)
                 v.drive(*ev.value)
-                if self._vib_st > 0.0:  # the LFO takes over vibrato after the library trajectory ends; before that the Voice gate prevents stacking
-                    v.set_vibrato(self._vib_st * self.vib_max_cents, self.vib_rate_hz)
             self._note2voice[ev.note] = v
         elif ev.kind == "retrig":
             v = self._note2voice.get(ev.note)
@@ -186,9 +186,7 @@ class Engine:
                 return
             v.drive(*ev.value)
             v.retrigger_attack(regrain_legato())  # same multiplier as the legato grain on the rule path
-            v.note = int(ev.note)
-            self._note2voice.pop(ev.note2, None)
-            self._note2voice[ev.note] = v
+            self._transfer_voice(v, ev)
         elif ev.kind == "off":
             v = self._note2voice.pop(ev.note, None)
             if v is not None and v.note == ev.note:
@@ -214,6 +212,10 @@ class Engine:
                     v.set_bend(ev.value)
         elif ev.kind in ("slide", "legato"):
             self._glide_event(ev)
+        elif ev.kind == "note_vibrato":
+            voice = self._note2voice.get(ev.note)
+            if voice is not None:
+                voice.set_vibrato(float(ev.value) * self.vib_max_cents, self.vib_rate_hz)
         elif ev.kind == "vibrato":  # CC1 -> vibrato depth
             self._vib_st = max(0.0, float(ev.value))
             depth = self._vib_st * self.vib_max_cents
@@ -234,6 +236,12 @@ class Engine:
         v.glide_to(
             f0_tgt, int(dur_s * self.sr), curve=curve, kind=ev.kind, vel=int(ev.vel or 90)
         )
+        self._transfer_voice(v, ev)
+
+    def _transfer_voice(self, v, ev):
+        target = self._note2voice.get(ev.note)
+        if target is not None and target is not v:
+            target.note_off()
         v.note = int(ev.note)
         self._note2voice.pop(ev.note2, None)
         self._note2voice[ev.note] = v
@@ -318,7 +326,7 @@ class Engine:
         if os.environ.get("QUILL_BEND_TRACE"):  # diagnostic mode: capture device audio and bend events
             self._trace_buf = []
             self._trace_bend = []
-            print("[BEND TRACE] armed — writes assets/user_tones/_bend_trace.* on window close (or Ctrl+C)")
+            print("[BEND TRACE] armed: writes assets/user_tones/_bend_trace.* on window close (or Ctrl+C)")
             if not getattr(self, "_trace_atexit", False):  # also saves on abnormal shutdown
                 import atexit
 
@@ -514,7 +522,7 @@ class Engine:
         T = len(f0_hz)
         ctl = (f0_hz, amp, float(fps))
         if motion > 0 and bright is not None and noise is not None:
-            tilt = np.asarray(bright, np.float64) * 6.0 * float(motion)  # oct → dB/oct
+            tilt = np.asarray(bright, np.float64) * 6.0 * float(motion)  # oct to dB/oct
             nz = 10.0 ** (np.asarray(noise, np.float64) * float(motion))  # log10 -> multiplier
             ctl = ctl + (tilt, nz)
         evs = [(0.0, "ctl", note, int(vel), ctl, -1)]

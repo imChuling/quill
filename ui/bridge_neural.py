@@ -1,8 +1,8 @@
-"""Neural rendering, DDSP baking and behaviour library management (Bridge mixin).
+"""Neural rendering, DDSP baking and behavior library management (Bridge mixin).
 
-_render_neural is the entry point shared by piano-roll playback and export; instruments of the form "tone:<name>" use the offline L0
-engine of the capture timbre in control-driven mode, with engines cached by file mtime. bake_ddsp fine-tunes in a background subprocess, progress is
-polled through a JSON status file, and only one runs at a time.
+_render_neural is shared by piano-roll playback and export. Instruments named "tone:<name>" drive the captured tone's
+offline spectral engine in control mode; engines are cached by file mtime. bake_ddsp fine-tunes in a background
+subprocess that reports progress through a JSON status file; only one runs at a time.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from pathlib import Path
 class BridgeNeuralMixin:
 
     def _neural(self):
-        """Lazily loaded singleton: torch is imported / the checkpoint loaded only on first call."""
+        """Lazy singleton: torch and the checkpoints load on first call."""
         if not hasattr(self, "_neural_take"):
             from neural.neural_take import get_neural_take
 
@@ -21,14 +21,14 @@ class BridgeNeuralMixin:
         return self._neural_take
 
     def _neural_postfx(self):
-        """The desktop knobs that act on neural rendering."""
+        """Desktop knobs that apply to neural rendering."""
         return {
             "brightness": float(self.params.get("brightness", 0.5)),
             "reverb": float(self.params.get("reverb", 0.0)),
         }
 
     def _l0_engine(self, name):
-        """Capture timbre -> offline L0 engine (for control-driven mode), cached by file mtime."""
+        """Captured tone -> offline spectral engine for control mode, cached by file mtime."""
         from runtime.engine import engine_from_snapshot_file
         from snapshot import load_snapshot
 
@@ -56,8 +56,8 @@ class BridgeNeuralMixin:
     def _render_neural(self, notes, instrument, opts=None):
         """Piano-roll notes -> neural rendering (shared by playback and export).
 
-        Guard: if there are notes but the render is silent (peak < 1e-4, about -80 dBFS), drop that timbre's cached voice, reload
-        once and render again."""
+        If there are notes but the render is silent (peak < 1e-4, about -80 dBFS), drop that timbre's cached voice,
+        reload it and render once more."""
         import numpy as np
 
         y, sr = self._render_neural_once(notes, instrument, opts)
@@ -67,7 +67,7 @@ class BridgeNeuralMixin:
             nt = self._neural()
             getattr(nt, "_voices", {}).pop(key, None)
             if key.startswith("tone:"):
-                self._l0_engines = {}  # capture timbres use the L0 engine cache, rebuild it too
+                self._l0_engines = {}  # captured tones use the engine cache; rebuild it too
             y, sr = self._render_neural_once(notes, instrument, opts)
         return y, sr
 
@@ -101,25 +101,24 @@ class BridgeNeuralMixin:
         traj_gain=1.0,
         vibrato_source="retrieval",
         randomness=0.3,
-        timing=0.0,
-        continuity=0.0,
+        timing=None,
+        continuity=None,
     ):
-        """Piano-roll playback (neural version): render the whole thing offline -> sd.play."""
+        """Neural piano-roll playback: render everything offline, then sd.play."""
         import sounddevice as sd
 
+        opts = {
+            "behavior": behavior,
+            "traj_gain": traj_gain,
+            "vibrato_source": vibrato_source,
+            "randomness": randomness,
+        }
+        if timing is not None:
+            opts["timing"] = timing
+        if continuity is not None:
+            opts["continuity"] = continuity
         try:
-            y, sr = self._render_neural(
-                notes,
-                instrument,
-                {
-                    "behavior": behavior,
-                    "traj_gain": traj_gain,
-                    "vibrato_source": vibrato_source,
-                    "randomness": randomness,
-                    "timing": timing,
-                    "continuity": continuity,
-                },
-            )
+            y, sr = self._render_neural(notes, instrument, opts)
         except Exception as e:
             return {"ok": False, "msg": str(e)[:80]}
         try:
@@ -129,7 +128,7 @@ class BridgeNeuralMixin:
         return {"ok": True, "dur": round(len(y) / sr, 3)}
 
     def list_instruments(self):
-        """Piano-roll Neural list: built-in + baked + captured."""
+        """Neural instrument list for the piano roll: built-in, baked and captured."""
         from neural.neural_take import available_instruments, user_ddsp_instruments
 
         return (
@@ -140,7 +139,7 @@ class BridgeNeuralMixin:
 
     # ---- DDSP baking ----
     def _bake_auto_base(self):
-        """Choose the base by the nature of the latest capture."""
+        """Pick the base model from the latest capture: decaying sounds use guitar, dark ones glass, others violin."""
         import numpy as np
 
         inst = self.engine.instrument
@@ -153,8 +152,10 @@ class BridgeNeuralMixin:
 
     def bake_ddsp(self, name, base=None, steps=1000):
         """Latest capture take -> fine-tune DDSP in a background subprocess. Only one runs at a time."""
+        import shutil
         import subprocess
         import sys as _sys
+        from uuid import uuid4
 
         import soundfile as sf
 
@@ -163,33 +164,40 @@ class BridgeNeuralMixin:
 
         from .bridge import ROOT, USER_TONES
 
-        if self._bake_running():
-            return {"ok": False, "msg": "A bake is already running"}
         wav = USER_TONES / "_last_take_gated.wav"
         if not wav.exists():
             wav = USER_TONES / "_last_take_raw.wav"
         if not wav.exists():
             return {"ok": False, "msg": "Capture a tone first"}
-        take_s = float(sf.info(str(wav)).duration)
-        if take_s < MIN_TAKE_S:
-            return {
-                "ok": False,
-                "msg": f"Take is {take_s:.0f}s — DDSP needs {MIN_TAKE_S:.0f}s+ (the instant tone is fine for short takes)",
-            }
         safe = self._safe_name(name, "bake")
         base = base if base in INSTRUMENTS else self._bake_auto_base()
-        USER_DDSP_DIR.mkdir(parents=True, exist_ok=True)
-        status = USER_DDSP_DIR / "_bake_status.json"
-        if status.exists():
-            status.unlink()
-        log = open(USER_DDSP_DIR / "_bake.log", "w")  # noqa: SIM115
+        job_dir = USER_DDSP_DIR / "_jobs" / uuid4().hex
+        job_wav = job_dir / "input.wav"
+        status = job_dir / "status.json"
+        log_path = job_dir / "bake.log"
         cmd = [
             _sys.executable, "-W", "ignore", "-m", "neural.bake_ddsp",
-            "--wav", str(wav), "--name", safe, "--base", base,
-            "--steps", str(int(steps)), "--status", str(status),
+            "--wav", str(job_wav), "--name", safe, "--base", base,
+            "--steps", str(int(steps)), "--status", str(status), "--out", str(USER_DDSP_DIR),
         ]
-        proc = subprocess.Popen(cmd, cwd=str(ROOT.parent), stdout=log, stderr=subprocess.STDOUT)
-        self._bake = {"proc": proc, "name": safe, "base": base, "status": status, "log": log, "steps": int(steps)}
+        with self._state_lock:
+            if self._bake_running():
+                return {"ok": False, "msg": "A bake is already running"}
+            try:
+                with wav.open("rb") as source:
+                    take_s = float(sf.info(source).duration)
+                    if take_s < MIN_TAKE_S:
+                        return {"ok": False, "msg": f"Take is {take_s:.0f} s. DDSP needs at least {MIN_TAKE_S:.0f} s; the instant tone works for short takes."}
+                    source.seek(0)
+                    job_dir.mkdir(parents=True)
+                    with job_wav.open("xb") as dest:
+                        shutil.copyfileobj(source, dest)
+                with log_path.open("w") as log:
+                    proc = subprocess.Popen(cmd, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
+            except (OSError, sf.LibsndfileError) as e:
+                return {"ok": False, "msg": str(e)}
+            self._bake = {"proc": proc, "name": safe, "base": base, "status": status,
+                          "log": log_path, "steps": int(steps)}
         return {"ok": True, "name": safe, "base": base, "take_s": round(take_s, 1), "steps": int(steps)}
 
     def _bake_running(self):
@@ -204,24 +212,22 @@ class BridgeNeuralMixin:
         if b is None:
             return {"state": "idle"}
         d = {"state": "preparing", "name": b["name"], "base": b["base"], "steps": b["steps"], "step": 0}
+        rc = b["proc"].poll()
         try:
             d.update(json.loads(b["status"].read_text()))
         except Exception:
             pass
-        rc = b["proc"].poll()
         if rc is not None and d.get("state") not in ("done", "failed"):
             d["state"] = "failed"
-            d["msg"] = f"bake process exited {rc} (see assets/user_ddsp/_bake.log)"
-        if rc is not None and not b["log"].closed:
-            b["log"].close()
+            d["msg"] = f"bake process exited {rc} (see {b['log']})"
         return d
 
     def list_behavior_sources(self):
-        """List available behaviour sources (built-in + user-imported)."""
+        """List available behavior sources (built-in and user-imported)."""
         return self._neural().list_behavior_sources()
 
     def import_style_from_wav(self, wav_path, name=None, min_notes=2):
-        """Extract a behaviour library from a wav."""
+        """Extract a behavior library from a WAV file."""
         import subprocess
         import sys as _sys
         import tempfile
@@ -253,11 +259,11 @@ class BridgeNeuralMixin:
                 return {"ok": False, "msg": "extract_style produced no output"}
             n = int(np.load(str(npz))["features"].shape[0])
             if n < int(min_notes):
-                return {"ok": False, "msg": f"only {n} note(s) — play several notes or a phrase for a behavior library", "n_notes": n}
+                return {"ok": False, "msg": f"Only {n} note(s). Play several notes or a phrase to build a behavior library.", "n_notes": n}
             imported = self._neural().import_style(str(npz))
         return {"ok": True, "name": imported, "n_notes": n}
 
     def delete_behavior_source(self, name):
-        """Delete a user-imported behaviour library."""
+        """Delete a user-imported behavior library."""
         self._neural().delete_style(name)
         return {"ok": True}

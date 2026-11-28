@@ -1,4 +1,4 @@
-"""Stage 5 unit tests: rule-tree classification / vibrato-vs-slide / .tplib round trip / forest / strum window / IDMT."""
+"""Unit tests for rule-tree classification / vibrato-vs-slide / .tplib round trip / forest / strum window / IDMT."""
 
 import numpy as np
 import pytest
@@ -131,7 +131,7 @@ def test_vibrato_then_slide_priority():
 
 
 # --------------------------------------------------------------------------- #
-# lossless .tplib round trip (FR-7 hard exit)
+# lossless .tplib round trip
 # --------------------------------------------------------------------------- #
 def test_tplib_roundtrip(tmp_path):
     rng = np.random.default_rng(0)

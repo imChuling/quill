@@ -1,13 +1,15 @@
-"""Listening test v2 question builder: a single HTML page, per-participant randomisation + machine-readable answer codes.
+"""Build the v2 listening test as one HTML page with per-participant randomisation.
 
-Design in eval/listening/prereg_v2.md (preregistered before collection).
-- Participants enter a two-digit ID -> the front end seeds a PRNG -> independent question order and A/B positions per participant.
-- The answer code records the **stimulus index** chosen for each question (match/foil is not exposed),
-  decoded with tools/decode_study_v2.py + the manifest.
+The design was preregistered before collection in eval/listening/prereg_v2.md.
+- Each participant enters a two-digit ID. The page seeds a PRNG with it, so
+  question order and A/B positions differ per participant.
+- The answer code records the stimulus index chosen for each question and
+  does not reveal which clip is the match or the foil. Decode it with
+  tools/decode_study_v2.py and the manifest.
 
-Run: cd ~/Desktop/MT/project/quill && conda run -n mt python tools/build_study_v2.py
+Run from the repository root: python tools/build_study_v2.py
 Outputs: checkpoints/study_v2.html (sent to participants)
-      eval/listening/study_v2_manifest.json (decoding key, do not send)
+         eval/listening/study_v2_manifest.json (decoding key, do not send)
 """
 
 import base64
@@ -51,7 +53,8 @@ STIMULI = [
     EV / "g22_folk_viB_viT.wav",  # 25
 ]
 
-# main listening test: (qid, candidate idxA, candidate idxB, question, type, for recording the hypothesised direction)
+# Main questions: (qid, stimulus idx A, stimulus idx B, question, type).
+# The idx order records the hypothesised direction.
 MAIN = [
     ("M1", 0, 1, "Which clip sounds more like a human performance?", "ab"),
     ("M2", 2, 3, "Which clip has richer expressive variation (vibrato/slides)?", "ab"),

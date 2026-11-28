@@ -1,9 +1,9 @@
-"""Quill desktop app (pywebview): a WebView draws the HTML UI, the real-time engine runs inside the Python process.
+"""Quill desktop app (pywebview): a WebView draws the HTML UI and the real-time engine runs in the Python process.
 
-Api is pywebview's js_api object: the page calls its methods through window.pywebview.api.*, and pywebview invokes each method on
-its own thread; Api only forwards arguments and manages windows, the engine logic lives in ui/bridge.QuillBridge,
-and audio goes through sounddevice. Python pushes back to the page via main_window.evaluate_js, and the page receives it through window.quill* hooks
-(quillShowArt, quillLiveBehavior, quillRefreshTones, quillTimbreSaved, etc.).
+Api is pywebview's js_api object. The page calls its methods through window.pywebview.api.*, and pywebview runs each
+call on its own thread. Api only forwards arguments and manages windows; the engine logic lives in ui/bridge.QuillBridge
+and audio goes through sounddevice. Python calls back into the page with main_window.evaluate_js, through window.quill*
+hooks (quillShowArt, quillLiveBehavior, quillRefreshTones, quillTimbreSaved, etc.).
 
 Run:  python ui/app_web.py
 """
@@ -16,8 +16,8 @@ from pathlib import Path
 import webview
 
 ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT.parent))  # when run as a script, put the repo root on the path so ui/, runtime/ etc. can be imported
-UI_HTML = ROOT / "web" / "quill.dc.html"  # main window page, depends on support.js in the same directory
+sys.path.insert(0, str(ROOT.parent))  # when run as a script, put the repo root on the path so ui/, runtime/ etc. import
+UI_HTML = ROOT / "web" / "quill.dc.html"  # main window page; needs support.js in the same directory
 CAPTURE_HTML = ROOT / "web" / "capture.html"  # standalone capture window
 
 
@@ -27,20 +27,20 @@ class Api:
     def __init__(self):
         self.bridge = None
         self.err = None
-        self.main_window = None  # main window reference (updates the colour card after capture)
-        self.capture_window = None  # capture window reference (ensures only one is open)
+        self.main_window = None  # main window (updates the color card after capture)
+        self.capture_window = None  # capture window (only one may be open)
         try:
             from ui.bridge import QuillBridge
 
             self.bridge = QuillBridge()
             self.bridge.start()  # open the real-time audio stream (sounddevice)
-            self.bridge.on_art = self._push_art  # articulation decisions for external MIDI -> main window label
-        except Exception as e:  # even if audio fails to start, do not crash the window
+            self.bridge.on_art = self._push_art  # show external MIDI articulations on the main window label
+        except Exception as e:  # keep the window alive even if audio fails to start
             self.err = str(e)
             print("[Api] engine start failed:", e)
 
     def _push_art(self, art):
-        """Push external MIDI decisions back to the main window (called on the mido thread; evaluate_js is marshalled by pywebview)."""
+        """Show an external MIDI articulation in the main window (runs on the mido thread; pywebview marshals evaluate_js)."""
         if self.main_window is not None:
             import json
 
@@ -52,7 +52,7 @@ class Api:
                 pass
 
     def note_on(self, midi, vel=110, art="auto", prev=-1):
-        """Return the decided articulation string (when auto); the UI uses it to light the label."""
+        """Return the articulation (decided here when art="auto"); the UI shows it on its label."""
         if self.bridge:
             return self.bridge.note_on(midi, vel, art, prev)
         return "pluck"
@@ -83,11 +83,11 @@ class Api:
         traj_gain=1.0,
         vibrato_source="retrieval",
         randomness=0.3,
-        timing=0.0,
-        continuity=0.0,
+        timing=None,
+        continuity=None,
     ):
-        """Piano-roll playback (neural timbre): art field = articulation switch (vibrato/slide/plain);
-        instrument = timbre, behavior = style source, traj_gain = trajectory intensity."""
+        """Piano-roll playback with a neural timbre. Each note's art sets its articulation (vibrato/slide/plain);
+        instrument is the timbre, behavior the style source, traj_gain the trajectory strength."""
         return (
             self.bridge.play_notes_neural(
                 notes, bpm, instrument, behavior, traj_gain, vibrato_source, randomness,
@@ -98,7 +98,7 @@ class Api:
         )
 
     def try_demo(self):
-        """One-click preview: glass × violin behavior, prerendered first, falls back to real-time neural rendering."""
+        """One-click preview of the glass timbre with violin behavior. Plays a prerendered WAV if present, else renders it."""
         from pathlib import Path
 
         demo = Path(__file__).resolve().parent.parent / "assets" / "demos" / "ab_l0ctrl" / "B2b_l0_glass_x_violin_fixed.wav"
@@ -136,7 +136,7 @@ class Api:
             return []
 
     def list_behavior_sources(self):
-        """List available behaviour sources (built-in instruments + user-imported custom libraries)."""
+        """List available behavior sources (built-in instruments and user-imported libraries)."""
         if not self.bridge:
             return []
         try:
@@ -145,7 +145,7 @@ class Api:
             return []
 
     def import_style_wav(self):
-        """File dialog to pick a wav -> extract_style -> import as a behaviour source."""
+        """Pick a WAV in a file dialog, run extract_style and import the result as a behavior source."""
         if not self.bridge:
             return {"ok": False, "msg": "Engine not started"}
         try:
@@ -170,12 +170,12 @@ class Api:
         return self.bridge.delete_behavior_source(name)
 
     def export_take(self, notes, bpm=120.0, fmt="wav", neural_opts=None):
-        """Piano-roll export: save dialog -> MIDI (standard .mid file) or WAV (offline render with the current timbre).
+        """Piano-roll export through a save dialog: MIDI (.mid) or WAV (offline render with the current timbre).
         neural_opts (wav_neural only): {behavior, traj_gain, vibrato_source, randomness}."""
         if not self.bridge:
             return {"ok": False, "msg": "Engine not started"}
         if not notes:
-            return {"ok": False, "msg": "Nothing to export — record or draw notes first"}
+            return {"ok": False, "msg": "Nothing to export. Record or draw notes first."}
         try:
             import webview as wv
 
@@ -214,11 +214,11 @@ class Api:
         return self.bridge.probe_input(ms) if self.bridge else {"ok": False}
 
     def save_session(self, state):
-        """Persist UI state (knobs/ADSR/mode/behaviour library/piano roll); the UI debounces, this only validates + writes atomically."""
+        """Persist UI state (knobs, ADSR, mode, behavior library, piano roll). The UI debounces; this validates and writes atomically."""
         return self.bridge.save_session(state) if self.bridge else {"ok": False, "msg": "Engine not started"}
 
     def load_session(self):
-        """Last session; {} if missing/corrupt."""
+        """Last session; {} if missing or corrupt."""
         return self.bridge.load_session() if self.bridge else {}
 
     def get_status(self):
@@ -233,7 +233,7 @@ class Api:
         return {"midi": self.bridge.midi_name(), "latency_ms": lat}
 
     def record_poll(self):
-        """While recording, fetch the recorded notes + duration so far (polled by the piano roll for follow-scrolling)."""
+        """Notes and elapsed time so far while recording (the piano roll polls this to scroll along)."""
         return self.bridge.record_poll() if self.bridge else {"notes": [], "t": 0.0}
 
     def record_stop(self):
@@ -252,12 +252,12 @@ class Api:
 
     # ---- Capture (standalone window) ----
     def open_capture(self, mode=None):
-        """Capture clicked in the main UI -> open the standalone capture window. If already open, do not create another (only one allowed).
-        mode='song': go straight into extraction from a song after opening (pick file -> separate), matching FROM A SONG in the main window."""
-        if self.capture_window is not None:  # capture window exists: bring it to the front, do not create a new one
+        """Open the standalone capture window, or focus it if it is already open (only one is allowed).
+        mode='song' goes straight to song extraction (pick a file, then separate), matching FROM A SONG in the main window."""
+        if self.capture_window is not None:  # already open: bring it to the front
             try:
-                self.capture_window.restore()  # restore first if minimised
-                self.capture_window.show()  # bring to front/focus
+                self.capture_window.restore()  # restore first if minimized
+                self.capture_window.show()  # bring to front and focus
             except Exception:
                 pass
             if mode == "song":
@@ -278,13 +278,13 @@ class Api:
         self.capture_window = win
 
         def _closed():
-            self.capture_window = None  # clear the reference on close so it can be opened again
+            self.capture_window = None  # clear on close so it can be opened again
 
         try:
             win.events.closed += _closed
         except Exception:
             pass
-        if mode == "song":  # wait for the page to load before triggering song selection
+        if mode == "song":  # wait for the page to load before starting song selection
 
             def _loaded():
                 try:
@@ -305,8 +305,8 @@ class Api:
         return self.bridge.set_voice_mode(mode) if self.bridge else "solo"
 
     def set_live_behavior(self, name=None):
-        """Which behaviour library drives live playing (empty = off, rule path). Loading happens in the background; ready/failure is pushed to the main window
-        (`window.quillLiveBehavior(name, ready, error)`), and key presses use the rule path in the meantime."""
+        """Choose the behavior library for live playing (empty = off, rule path). It loads in the background and the result
+        is pushed to the main window (`window.quillLiveBehavior(name, ready, error)`); key presses use the rule path meanwhile."""
         if not self.bridge:
             return {"ok": False, "msg": "Engine not started"}
         try:
@@ -319,19 +319,19 @@ class Api:
             import time
 
             def _watch():
-                for _ in range(300):  # wait at most 30s
+                for _ in range(300):  # wait at most 30 s
                     st = self.bridge.live_behavior_status()
                     if st["ready"] or st["error"] or st["name"] != name:
                         break
                     time.sleep(0.1)
                 if not st["ready"] and not st["error"] and st["name"] == name:
-                    # the warm-up thread is stuck (checkpoint unreadable / import hangs): go back to the rule path
-                    # and push the timeout back to the page as an error.
+                    # Warm-up is stuck (unreadable checkpoint or a hanging import): go back to the rule path
+                    # and report the timeout to the page as an error.
                     try:
                         self.bridge.set_live_behavior(None)
                     except Exception:
                         pass
-                    st = {"name": name, "ready": False, "error": f"behavior {name!r} did not load in 30 s — back to rules"}
+                    st = {"name": name, "ready": False, "error": f"behavior {name!r} did not load in 30 s; using rules"}
                 self._refresh_main(
                     "window.quillLiveBehavior&&window.quillLiveBehavior("
                     f"{json.dumps(st['name'])},{json.dumps(bool(st['ready']))},{json.dumps(st['error'])})"
@@ -344,7 +344,7 @@ class Api:
         return self.bridge.live_behavior_status() if self.bridge else {"name": None, "ready": False}
 
     def set_capture_mode(self, texture=False):
-        """Texture mode switch (non-musical capture such as rain/wind/machines)."""
+        """Toggle texture mode (non-musical capture such as rain, wind or machines)."""
         return self.bridge.set_capture_mode(texture) if self.bridge else False
 
     def capture_level(self):
@@ -352,21 +352,21 @@ class Api:
         return self.bridge.capture_level() if self.bridge else 0.0
 
     def play_take(self, t0=None, t1=None):
-        """Capture window preview transport: play the take/selection (aligned to waveform coordinates)."""
+        """Capture window preview: play the take or a selection (in waveform time)."""
         return self.bridge.play_take(t0, t1) if self.bridge else {"ok": False}
 
     def stop_take(self):
         return self.bridge.stop_take() if self.bridge else True
 
     def capture_meter(self):
-        """Main window SOURCE live waveform: level + whether recording (shared bridge, so the main window follows when the capture window records)."""
+        """Level and recording state for the main window's SOURCE waveform (shared bridge, so it follows the capture window)."""
         return self.bridge.capture_meter() if self.bridge else {"lvl": 0.0, "active": False}
 
     def _push_tone_name(self, r, captured=True):
-        """Sync the main window after a successful capture/timbre change: TONE·COLOUR name + name field + top preset name + SOURCE true f0.
+        """Update the main window after a capture or timbre change: tone name, name field, preset name and SOURCE f0.
 
-        captured=True means the engine is now playing an unsaved new capture and the page's pairing should follow it;
-        pass False when loading a saved timbre, otherwise the pairing would be mislabelled "(unsaved)"."""
+        captured=True means the engine now plays an unsaved capture and the page's pairing should follow it.
+        Pass False when loading a saved timbre; otherwise the pairing would be labeled "(unsaved)"."""
         if r.get("ok") and self.main_window is not None:
             import json
             import math
@@ -388,16 +388,16 @@ class Api:
             wave = r.get("wave")
             if wave:
                 js += f"window._quillWave={json.dumps(wave)};window._quillWaveT0=performance.now();"
-            if r.get("noise") is not None:  # automatic noise floor -> the Air/Noise knob follows
+            if r.get("noise") is not None:  # the Air/Noise knob follows the automatic noise level
                 js += f"window.quillSetKnob&&window.quillSetKnob('noise',{float(r['noise']):.3f});"
-            # animation: name fade-in and timbre-card light sweep, in time with the capture action
+            # animation: name fade-in and a light sweep across the timbre card
             js += (
                 "var tn=document.getElementById('quillToneName');"
                 " if(tn){tn.classList.remove('nameSwap'); void tn.offsetWidth; tn.classList.add('nameSwap');}"
                 "var tc=document.getElementById('quillToneCard');"
                 " if(tc){tc.classList.remove('sweepGo'); void tc.offsetWidth; tc.classList.add('sweepGo');}"
             )
-            if captured:  # the engine now plays the (unsaved) capture: let the page's pair follow it
+            if captured:  # the engine now plays the unsaved capture; the page's pair follows it
                 js += f"window.quillCaptured&&window.quillCaptured({nm});"
             try:
                 self.main_window.evaluate_js(js)
@@ -415,7 +415,7 @@ class Api:
         return r
 
     def open_file_capture(self):
-        """OPEN FILE... button: file dialog -> capture directly (for single-note/single-instrument material; whole songs go through pick_song)."""
+        """OPEN FILE... button: capture straight from a file (single notes or one instrument; whole songs go through pick_song)."""
         if not self.bridge:
             return {"ok": False, "msg": "Engine not started"}
         try:
@@ -432,9 +432,9 @@ class Api:
         self._push_tone_name(r)
         return r
 
-    # ---- Extract an instrument from a song (Demucs separation -> pick a stem and capture) ----
+    # ---- Extract an instrument from a song (Demucs separation, then capture a stem) ----
     def pick_song(self):
-        """File dialog to pick a song -> separate -> return the list of selectable stems."""
+        """Pick a song in a file dialog, separate it and return the stems."""
         if not self.bridge:
             return {"ok": False, "msg": "Engine not started"}
         try:
@@ -460,13 +460,13 @@ class Api:
             return {"ok": False, "msg": "Engine not started"}
         try:
             return self.bridge.capture_from_file(path)
-        except Exception as e:  # non-audio file, decode failure: the page must get msg, not an exception
+        except Exception as e:  # non-audio file or decode failure: return msg, not an exception
             return {"ok": False, "msg": str(e)[:70]}
 
     def refine_capture(
         self, f0_hint=None, lo_hz=None, hi_hz=None, t0=None, t1=None, denoise="auto"
     ):
-        """Refine the latest capture: reference pitch / low cut high cut / drag-selected segment / denoise level -> reanalyse -> hot swap + push animation."""
+        """Refine the latest capture (reference pitch, low/high cut, selected span, denoise level), then reanalyze and hot-swap."""
         if not self.bridge:
             return {"ok": False, "msg": "Engine not started"}
         try:
@@ -477,13 +477,13 @@ class Api:
         return r
 
     def capture_path(self, path):
-        """Capture from a dragged file (pywebview gives the real path): analyse -> hot swap -> push animation."""
+        """Capture from a dragged file (pywebview gives the real path), then hot-swap."""
         r = self.capture_from_file(path)
         self._push_tone_name(r)
         return r
 
     def capture_bytes(self, b64, name="drop"):
-        """Drag fallback: the front end sends base64 bytes -> write a temp file -> capture."""
+        """Drag-and-drop fallback: the page sends base64 bytes, written to a temp file and captured."""
         if not self.bridge:
             return {"ok": False, "msg": "Engine not started"}
         import base64
@@ -517,20 +517,20 @@ class Api:
                 pass
 
     def save_timbre(self, name):
-        """Save the timbre; on success tell the main window to refresh SAVED TONES and the piano-roll Neural list (new tone: entry)."""
+        """Save the timbre; on success the main window refreshes SAVED TONES and the piano-roll Neural list (new tone: entry)."""
         r = self.bridge.save_timbre(name) if self.bridge else {"ok": False}
         if r.get("ok"):
             import json
 
             self._refresh_main("window.quillRefreshTones&&window.quillRefreshTones()")
             self._refresh_main("window.quillRefreshInstruments&&window.quillRefreshInstruments()")
-            # saved from the capture window → the main window's pair follows the new tone
+            # saved from the capture window: the main window's pair follows the new tone
             self._refresh_main(f"window.quillTimbreSaved&&window.quillTimbreSaved({json.dumps(str(r.get('name')))},{json.dumps(bool((r.get('behavior') or {}).get('state') == 'extracting'))})")
             self._beh_announced = False
         return r
 
     def behavior_status(self):
-        """Background extraction progress of the same-named behaviour library after saving a timbre; refreshes the piano roll's behaviour source list when done."""
+        """Progress of the behavior library extracted after saving a timbre; refreshes the piano roll's behavior list when done."""
         if not self.bridge:
             return {"state": "idle"}
         d = self.bridge.behavior_status()
@@ -541,7 +541,7 @@ class Api:
             res = d.get("result") or {}
             n = int(res.get("n_notes", 0) or 0) if res.get("ok") else 0
             self._refresh_main("window.quillBehaviorsChanged&&window.quillBehaviorsChanged()")
-            # one recording → two assets: tell the main window so it can offer the cross-use right away
+            # one recording gives two assets; tell the main window so it can offer to combine them
             self._refresh_main(f"window.quillAssetsNew&&window.quillAssetsNew({json.dumps(str(d.get('name') or ''))},{n})")
         return d
 
@@ -570,7 +570,7 @@ class Api:
         if not self.bridge:
             return {"ok": False}
         r = self.bridge.load_tone(name)
-        self._push_tone_name(r, captured=False)  # name/preset/SOURCE f0 synced in one go; not a new capture
+        self._push_tone_name(r, captured=False)  # sync name, preset and SOURCE f0; not a new capture
         return r
 
     def delete_tone(self, name):
@@ -578,7 +578,7 @@ class Api:
 
 
 def _set_dock_icon():
-    """macOS Dock icon = brand Q seal (assets/brand); silently skipped on non-macOS / without pyobjc."""
+    """Set the macOS Dock icon (assets/brand); skipped on other platforms or without pyobjc."""
     icon = ROOT.parent / "assets" / "brand" / "quill_icon_1024.png"
     if not icon.exists():
         return
@@ -597,7 +597,7 @@ def main():
         print(f"UI missing: {UI_HTML}")
         return 1
     api = Api()
-    # the page is designed at a fixed 1440×900 and scaled uniformly: content does not distort, windows not at a 1.6 ratio get same-coloured dark margins.
+    # The page is laid out at 1440×900 and scaled uniformly; windows with another aspect ratio get dark margins.
     api.main_window = webview.create_window(
         "Quill",
         str(UI_HTML),

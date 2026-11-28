@@ -1,10 +1,11 @@
-"""Stage 5 acceptance: FR-6 basics + FR-7 | exit: lossless .tplib round trip + visual check ≥80%.
+"""Lossless .tplib round trip and label recovery on synthetic events.
 
-Builds a set of synthetic events with **known articulations** (pluck/sustain/slide/legato/strum, with vibrato modifiers),
-runs the rule priority tree classification -> accuracy against ground truth (a reproducible substitute for the "visual check of self-recorded material ≥80%" criterion);
-a random forest fallback serves as the ablation; then builds a .tplib from the classification and verifies a lossless read/write round trip.
+Builds synthetic events with known articulations (pluck/sustain/slide/legato/strum, some with vibrato),
+classifies them with the rule priority tree and reports accuracy against ground truth (pass at ≥80%).
+A random forest serves as the ablation. The classified events then build a .tplib,
+which must survive a lossless read/write round trip.
 
-(The formal IDMT macro F1 dual criteria are in stage 8; this stage validates the rule-tree pipeline + library round trip.)
+Macro F1 on the IDMT guitar set is measured separately in eval/eval_idmt.py.
 
 Usage: python -m eval.stage5_accept
 """
@@ -243,7 +244,7 @@ def main():
         facc = float("nan")
         print(f"  forest ablation skipped: {exc}")
 
-    # FR-7: build .tplib + lossless round trip
+    # build .tplib + lossless round trip
     print("\n  Building the .tplib articulation library ...")
     sustain_clip = gen_sustain(196, dur=1.5)
     snap = analyze_timbre(sustain_clip, sr=sr, name="stage5_guitar")
@@ -262,10 +263,10 @@ def main():
     print(f"    .tplib -> {p.name}  lossless round trip: {'PASS' if lossless else 'FAIL'}")
 
     ok = acc >= 0.80 and lossless
-    print("\n---------------- Stage 5 acceptance summary ----------------")
+    print("\n---------------- Summary ----------------")
     print(f"  [{'OK ' if acc >= 0.8 else 'FAIL'}] rule tree classification accuracy {acc * 100:.1f}% (≥80%)")
     print(f"  [{'OK ' if lossless else 'FAIL'}] lossless .tplib round trip")
-    print("  Note: the self-recorded/IDMT macro F1 dual criteria (rules≥0.7 / MERT≥0.8) are formally evaluated in stage 8")
+    print("  Note: IDMT macro F1 targets (rules≥0.7 / MERT≥0.8) are checked by eval/eval_idmt.py")
     return 0 if ok else 1
 
 

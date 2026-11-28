@@ -1,7 +1,7 @@
-"""Validate the quality of per-note trajectory extraction on GuitarSet solo_mic.
+"""Check per-note trajectory extraction on the GuitarSet solo mic recordings.
 
 Runs event_trajectories on 3 solo files and checks:
-1. JAMS annotations correctly yield note onset/offset
+1. JAMS annotations yield correct note onset/offset
 2. f0 tracking is stable on monophonic guitar
 3. the confidence distribution of the 4×48 trajectories is reasonable (>0.8 for the majority)
 4. output statistics: total notes, fraction of valid trajectories, distribution of trajectory std
@@ -127,4 +127,4 @@ if results:
     verdict = "PASS" if avg_pitch_conf > 0.7 else "NEEDS HEX"
     print(f"\n  VERDICT: {verdict}")
     if verdict == "NEEDS HEX":
-        print("  → solo_mic f0 tracking too noisy, need hexaphonic per-string audio")
+        print("  solo_mic f0 tracking is too noisy; use hexaphonic per-string audio")

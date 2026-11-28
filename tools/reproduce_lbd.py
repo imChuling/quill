@@ -1,11 +1,14 @@
-"""Reproduce all numbers from the LBD paper.
+"""Reproduce the numbers in the ISMIR 2026 Late-Breaking Demo paper.
+
+Reruns tools/eval_quill.py and compares the fresh results with the stored
+checkpoints/eval/eval_results.json.
 
 Usage:
     python tools/reproduce_lbd.py              # re-run eval, compare with stored results
-    python tools/reproduce_lbd.py --check-only # verify checkpoint hashes + eval_results structure
+    python tools/reproduce_lbd.py --check-only # verify checkpoint hashes and eval_results structure
 
 Requires checkpoints (DDSP models + behavior libraries) in checkpoints/.
-Exit code 0 = all checks pass; 1 = mismatch or missing data.
+Exit code 0 means all checks pass; 1 means a mismatch or missing data.
 """
 
 import hashlib
@@ -67,7 +70,7 @@ def _sha256(path):
     return h.hexdigest()
 
 
-# Files derived from URMP are not in the public release (see README, Checkpoints).
+# Every checkpoint is rebuilt locally (see README, Reproduce the paper).
 NOT_RELEASED = set(CHECKPOINT_HASHES)  # no checkpoint is published; see checkpoints/MODEL_CARDS.md
 
 
@@ -133,7 +136,7 @@ def compare(stored, fresh):
 def main():
     import argparse
 
-    ap = argparse.ArgumentParser(description="Reproduce LBD paper numbers")
+    ap = argparse.ArgumentParser(description="Reproduce the Late-Breaking Demo paper numbers")
     ap.add_argument(
         "--check-only",
         action="store_true",
@@ -157,13 +160,13 @@ def main():
             print(f"\nPASS: hashes and stored results check out; {len(missing)} of "
                   f"{len(CHECKPOINT_HASHES)} checkpoints not present.")
             print("      The full reproduction needs them, rebuilt locally "
-                  "(see README, Checkpoints).")
+                  "(see README, Reproduce the paper).")
             return 0
     else:
         _, missing = verify_checkpoints()
         if missing:
             print(f"\nCannot run the full reproduction: {len(missing)} checkpoints missing "
-                  f"({', '.join(missing)}). Rebuild them first; see README, Checkpoints.")
+                  f"({', '.join(missing)}). Rebuild them first; see README, Reproduce the paper.")
             return 1
         print("Re-running full evaluation (this takes several minutes)...")
         from tools.eval_quill import main as run_eval

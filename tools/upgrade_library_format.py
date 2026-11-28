@@ -1,6 +1,9 @@
-"""Upgrade behaviour library npz files to the v1.0 format: add format_version / source / license / fps metadata fields.
+"""Upgrade behaviour library npz files to the v1.0 format.
 
-Idempotent: files that already have format_version are skipped.
+Adds the format_version / source / license / fps metadata fields. Files that
+already have format_version are skipped, so running it twice is safe.
+
+Run: python tools/upgrade_library_format.py
 """
 
 import sys
@@ -49,7 +52,7 @@ def upgrade(fname, spec):
     d["fps"] = np.array(FPS, dtype=np.int32)
     d["traj_units"] = np.array(["cents_from_median", "z_score", "log2_residual", "log10_residual"])
     np.savez_compressed(str(path), **d)
-    print(f"  OK    {fname} → v{FORMAT_VERSION}")
+    print(f"  OK    {fname} -> v{FORMAT_VERSION}")
 
 
 def main():

@@ -1,4 +1,4 @@
-"""Harmonic extraction unit tests: stage 1 Day2 acceptance: synthetic known harmonic signal -> extraction error < 1dB."""
+"""Harmonic extraction unit tests: synthetic known harmonic signal -> extraction error < 1dB."""
 
 import numpy as np
 import pytest

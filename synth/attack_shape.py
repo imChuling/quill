@@ -34,7 +34,7 @@ def shape_attack(grain, pick: float, sr: int = 44100):
         return np.zeros_like(grain, dtype=np.float32)
     if pick >= 1.0:
         return grain.astype(np.float32)
-    cutoff = min(600.0 * 2.0 ** (pick * 4.0), sr * 0.49)  # soft 600 Hz -> hard about 9.6 kHz
+    cutoff = min(600.0 * 2.0 ** (pick * 4.0), sr * 0.49)  # 600 Hz (soft) up to about 9.6 kHz (hard)
     g = _lowpass_fft(grain, cutoff, sr)
     return (pick * g).astype(np.float32)
 

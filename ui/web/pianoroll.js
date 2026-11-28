@@ -34,6 +34,18 @@
     const beatOfX = (px) => viewStart + ((px - KEYW * dpr) / gridX()) * viewLen;
     const isBlack = (m) => [1, 3, 6, 8, 10].includes(((m % 12) + 12) % 12);
     const snap = (b) => Math.round(b / SNAP) * SNAP;
+    function articulationOf(note) {
+      if (note.art === 'vibrato' && note.legato === true) return { art: 'vibrato', legato: true };
+      return { art: note.art || 'pluck' };
+    }
+    function toSeconds(note) {
+      // Round shared boundaries once so adjacent grid notes remain adjacent at every BPM.
+      const ticks = beat => Math.round(beat * 60 / bpm * 10000);
+      const start = ticks(note.start);
+      const end = ticks(note.start + note.len);
+      return { midi: note.midi, start: start / 10000, len: Math.max(1, end - start) / 10000,
+               vel: note.vel, ...articulationOf(note) };
+    }
     const velColor = (v) => { const t = clamp(v / 127, 0, 1); return `hsl(${44 - t * 16},${52 + t * 32}%,${50 + t * 16}%)`; };
     const lastEnd = () => notes.length ? Math.max.apply(null, notes.map(n => n.start + n.len)) : 0;
     const timelineBeats = () => Math.max(viewLen, lastEnd() + 4, recHeadBeat + 2);
@@ -192,6 +204,7 @@
         { label: '~ Vibrato', art: 'vibrato', color: '#c9a0e8' },
         { label: '⤡ Slide', art: 'slide', color: '#7ec8c9' },
         { label: '⌇ Legato', art: 'legato', color: '#f0e6cc' },
+        { label: 'Legato + vibrato', art: 'vibrato', legato: true, color: '#c9a0e8' },
         null,
         { label: '✕ Delete', action: 'del', color: '#d9544e' },
       ];
@@ -199,14 +212,18 @@
         if (!it) { const hr = document.createElement('div'); hr.style.cssText = 'height:1px;margin:3px 8px;background:rgba(176,141,79,.2);'; m.appendChild(hr); return; }
         const d = document.createElement('div');
         d.textContent = it.label;
-        const active = it.art && (note.art || 'pluck') === it.art;
+        const active = it.art && (note.art || 'pluck') === it.art && !!note.legato === !!it.legato;
         d.style.cssText = 'padding:5px 14px;cursor:pointer;color:' + it.color + ';' + (active ? 'background:rgba(176,141,79,.15);' : '');
         d.onmouseenter = () => { d.style.background = 'rgba(176,141,79,.18)'; };
         d.onmouseleave = () => { d.style.background = active ? 'rgba(176,141,79,.15)' : ''; };
         d.onclick = () => {
           closeCtx();
           if (it.action === 'del') { notes = notes.filter(n => n !== note); }
-          else { note.art = it.art; }
+          else {
+            note.art = it.art;
+            if (it.legato) note.legato = true;
+            else delete note.legato;
+          }
           draw(); dirty();
         };
         m.appendChild(d);
@@ -275,7 +292,7 @@
       window.pywebview.api.record_poll().then(res => {
         if (recording !== true) return;
         const bd = 60 / bpm;
-        notes = (res.notes || []).map(n => ({ midi: n.midi, start: n.start / bd, len: Math.max(0.1, n.len / bd), vel: n.vel, art: n.art || 'pluck' }));
+        notes = (res.notes || []).map(n => ({ midi: n.midi, start: n.start / bd, len: Math.max(0.1, n.len / bd), vel: n.vel, ...articulationOf(n) }));
         setTimeout(pollRec, 55);
       }).catch(() => { if (recording === true) setTimeout(pollRec, 120); });
     }
@@ -285,7 +302,11 @@
       if (!api() || wasLead) { draw(); return; }
       window.pywebview.api.record_stop().then(rec => {
         const bd = 60 / bpm;
-        notes = (rec || []).map(n => ({ midi: n.midi, start: snap(n.start / bd), len: Math.max(SNAP, snap(n.len / bd)), vel: n.vel || 100, art: n.art || 'pluck' }));
+        notes = (rec || []).map(n => {
+          const start = snap(n.start / bd);
+          const end = snap((n.start + n.len) / bd);
+          return { midi: n.midi, start, len: Math.max(SNAP, end - start), vel: n.vel || 100, ...articulationOf(n) };
+        });
         viewStartTarget = 0; centerOnNotes(); kick(); dirty();
       });
     }
@@ -381,13 +402,13 @@
     }
 
     window.quillPiano = {
-      getNotes: () => notes.map(n => ({ midi: n.midi, start: +(n.start * 60 / bpm).toFixed(4), len: +(n.len * 60 / bpm).toFixed(4), vel: n.vel, art: n.art || 'pluck' })),
+      getNotes: () => notes.map(toSeconds),
       setBPM: b => { bpm = +b || 120; draw(); },
       // convert notes in seconds to beats; used for session restore and loading example phrases
       setNotes: (list) => {
         stop(); const bd = 60 / bpm;
         notes = (list || []).filter(n => n && isFinite(+n.midi) && +n.midi >= PITCH_LO && +n.midi <= PITCH_HI && isFinite(+n.start) && +n.len > 0)
-          .map(n => ({ midi: Math.round(+n.midi), start: Math.max(0, +n.start / bd), len: Math.max(SNAP, +n.len / bd), vel: clamp(Math.round(+n.vel || 100), 1, 127), art: n.art || 'pluck' }));
+          .map(n => ({ midi: Math.round(+n.midi), start: Math.max(0, +n.start / bd), len: +n.len / bd, vel: clamp(Math.round(+n.vel || 100), 1, 127), ...articulationOf(n) }));
         viewStartTarget = 0; centerOnNotes(); kick();
       },
       getState: () => ({ bpm, notes: window.quillPiano.getNotes(), neural: neuralInst, behavior: behaviorSrc, traj_gain: trajGain, vib_source: vibSource, vib_random: vibRandom }),

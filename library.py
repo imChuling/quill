@@ -28,7 +28,7 @@ def _slug(s):
 def build_corpus(groups, out_dir, source="dataset", quasi=False, verbose=True):
     """groups: [(name, [(midi, audio), ...]), ...], name like 'TinySOL/Strings/Violin'.
 
-    Per sample analyze_timbre -> save .npz -> accumulate index.json. Returns index (list of dict).
+    For each sample: analyze_timbre, save .npz, append to index.json. Returns index (list of dict).
     """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -79,9 +79,9 @@ def build_corpus(groups, out_dir, source="dataset", quasi=False, verbose=True):
     return index
 
 
-# quality whitelist: families that resynthesise well with spectral modelling: strong resonance, sustained tones, formant preservation helps. Excluded because they collapse:
-# mallet inharmonic percussion, accordion free reeds, bowed-string vibrato plus bow noise, breathy flute/double reeds. A plucked guitar's identity lies in
-# the pluck transient, which a static snapshot cannot capture, so it is not whitelisted and guitar goes through the DDSP neural timbre; low-register plucked bass is acceptable and kept.
+# quality whitelist: families that resynthesise well with spectral modelling (strong resonance, sustained tones, formant preservation helps). Excluded because they collapse:
+# mallet inharmonic percussion, accordion free reeds, bowed-string vibrato plus bow noise, breathy flute and double reeds. A plucked guitar's identity lies in
+# the pluck transient, which a static snapshot cannot capture, so guitar is left out and goes through DDSP. Low-register plucked bass is acceptable and kept.
 GOOD_TAGS = {
     "bass",
     "brass",
@@ -99,7 +99,7 @@ GOOD_TAGS = {
     "Sax_Alto",
 }
 
-# semantic descriptor -> candidate tags: choose timbres by perceived sound rather than instrument names, all within GOOD_TAGS
+# semantic descriptor -> candidate tags: pick timbres by how they sound; every candidate is in GOOD_TAGS
 DESCRIPTORS = {
     "low": ["bass", "Contrabass", "Bass_Tuba"],
     "brass": ["brass", "Trumpet_C", "Trombone", "Horn", "Bass_Tuba"],

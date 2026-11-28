@@ -1,30 +1,30 @@
-"""E1: MIDI-DDSP cross-comparison — evaluate four conditions × four melodies.
+"""Cross-comparison with MIDI-DDSP: four conditions × four melodies.
 
-Reads pre-rendered wav files (not raw synth params) and computes:
-  - Timbre signature: MFCC (same as E3)
-  - Behavior signature: per-note vib_energy + drift + total_rms (same as E3),
-    reported both as aggregate L2 and per-feature
+Reads rendered wav files and computes:
+  - Timbre signature: MFCC (same as tools/eval_l0_attribution.py)
+  - Behavior signature: per-note vib_energy, drift and total_rms (same as
+    tools/eval_l0_attribution.py), reported as aggregate L2 and per feature
 
 Conditions:
-  QB×QD  Quill behavior → Quill DDSP                   (rendered here, mt env)
-  MB×QD  MIDI-DDSP behavior → Quill DDSP               (rendered here, mt env)
+  QB×QD  Quill behavior -> Quill DDSP                   (rendered here)
+  MB×QD  MIDI-DDSP behavior -> Quill DDSP               (rendered here)
   QB×PG  Quill f0+amps injected into MIDI-DDSP
          processor group (spectral envelope unchanged)  (from mididdsp_render.py)
   MB×MD  MIDI-DDSP full stack                           (from mididdsp_render.py)
 
-Note: QB×PG is NOT "Quill behavior × MIDI-DDSP decoder" — the MIDI-DDSP
+QB×PG does not pair Quill behavior with the MIDI-DDSP decoder. The MIDI-DDSP
 processor group does not re-infer harmonic_distribution / noise_magnitudes
-from the injected controls. The spectral envelope stays from the original
+from the injected controls, so the spectral envelope stays from the original
 MIDI-DDSP synthesis.
 
 Prerequisites:
-  1. conda run -n mt python tools/e1_export_quill_controls.py [--no-slide]
-  2. conda run -n mididdsp python tools/mididdsp_render.py \\
+  1. python tools/e1_export_quill_controls.py [--no-slide]
+  2. In the MIDI-DDSP environment: python tools/mididdsp_render.py \\
          --quill-controls checkpoints/eval/e1_quill_controls/ [--no-slide]
-  3. conda run -n mt python tools/eval_mididdsp_cross.py [--no-slide]
+  3. python tools/eval_mididdsp_cross.py [--no-slide]
 
 Usage:
-    conda run -n mt python tools/eval_mididdsp_cross.py --no-slide
+    python tools/eval_mididdsp_cross.py --no-slide
 """
 
 import argparse
@@ -84,7 +84,7 @@ def voiced_ratio(audio):
     return float(np.sum(~np.isnan(f0)) / max(len(f0), 1))
 
 
-# ---- Metrics (same as E3: tools/eval_l0_attribution.py) ----
+# ---- Metrics (same as tools/eval_l0_attribution.py) ----
 
 def analyze(audio, bounds):
     """Per-note behavior features. Identical to eval_l0_attribution.analyze()."""
@@ -193,8 +193,8 @@ def quill_ddsp_render(f0_hz, loudness, ddsp_model):
 def mididdsp_f0_loudness_for_quill(melody_name):
     """Load MIDI-DDSP's f0 + loudness for MB×QD condition.
 
-    npz amplitudes are in dB. Z-score them directly — no abs/log
-    (which would invert the sign: -41 dB louder than -80 dB).
+    npz amplitudes are in dB. Z-score them directly. Taking abs/log would
+    invert the sign (-41 dB is louder than -80 dB).
     """
     path = EXPORTS / f"{melody_name}.npz"
     d = np.load(str(path), allow_pickle=False)
@@ -267,7 +267,7 @@ def main():
 
     melodies = strip_slides(MELODIES) if args.no_slide else MELODIES
     if args.no_slide:
-        print("--no-slide: art=2 → art=0")
+        print("--no-slide: art=2 -> art=0")
 
     QUILL_CTRL = CKPT / "eval" / "e1_quill_controls"
 
@@ -294,7 +294,7 @@ def main():
         T_midi = m_frames[-1][1]
         print(f"  MIDI bounds: {len(bounds)} notes, last offset={bounds[-1][1]:.2f}s")
 
-        # Read Quill controls from .npy (not recompute)
+        # Read the exported Quill controls from .npy
         f0_path = QUILL_CTRL / f"{mname}_f0.npy"
         loud_path = QUILL_CTRL / f"{mname}_loudness.npy"
         if f0_path.exists() and loud_path.exists():
@@ -304,7 +304,7 @@ def main():
             print("  Quill .npy not found, computing from score...")
             f0_q, lo_q = quill_behavior_controls(score, nn)
 
-        # Per-note resample Quill controls to MIDI note grid
+        # Resample Quill controls per note to the MIDI note grid
         f0_q_midi = resample_per_note(f0_q, q_frames, m_frames, T_midi)
         lo_q_midi = resample_per_note(lo_q, q_frames, m_frames, T_midi)
         print(f"  Quill controls: {len(f0_q)} -> {T_midi} frames (per-note resampled)")
@@ -318,7 +318,7 @@ def main():
             print("  ERROR: QB×QD voiced ratio too low!")
             sys.exit(1)
 
-        # MB×QD: MIDI-DDSP behavior → Quill DDSP (truncate to note content)
+        # MB×QD: MIDI-DDSP behavior -> Quill DDSP (truncated to note content)
         f0_md, lo_md = mididdsp_f0_loudness_for_quill(mname)
         f0_md = f0_md[:T_midi]
         lo_md = lo_md[:T_midi]
@@ -338,7 +338,7 @@ def main():
 
         if not qbpg_path.exists() or not mbmd_path.exists():
             print(f"  SKIP: {RENDERS}/ missing QB_MD or MB_MD wav files.")
-            print("  Run: conda run -n mididdsp python tools/mididdsp_render.py "
+            print("  Run in the MIDI-DDSP environment: python tools/mididdsp_render.py "
                   "--quill-controls checkpoints/eval/e1_quill_controls/")
             continue
 
@@ -370,7 +370,7 @@ def main():
         # --- Timbre ---
         # Quill decoder: switch behavior, timbre should stay
         t_quill_switch_beh = _sig_dist(tsigs, "QB_QD", "MB_QD")
-        # MIDI-DDSP PG: switch behavior (but spectral envelope is unchanged)
+        # MIDI-DDSP PG: switch behavior (the spectral envelope is unchanged)
         t_pg_switch_beh = _sig_dist(tsigs, "QB_PG", "MB_MD")
         # Fixed behavior, different synthesis path
         t_cross_1 = _sig_dist(tsigs, "QB_QD", "QB_PG")
@@ -435,7 +435,7 @@ def main():
     if all_results:
         print("\n=== Summary ===")
 
-        # Timbre: Quill decoder robustness
+        # Timbre: Quill decoder stability under a behavior switch
         t_q_all = np.mean([r["timbre"]["quill_switch_behavior"]
                            for r in all_results.values()])
         t_c1_all = np.mean([r["timbre"]["cross_synth_1"]

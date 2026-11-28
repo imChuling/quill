@@ -1,9 +1,9 @@
-"""Evaluation toolkit: FR-13 (one-click regeneration of report/competition figures).
+"""Evaluation toolkit used to regenerate the report figures.
 
 * confusion_matrix / classification_report: macro F1 + per-class P/R/F1 (articulation classification criteria)
 * plot_confusion: confusion matrix heatmap PNG
 * latency_decomposition: end-to-end latency decomposition table (MIDI->control->render compute->buffer->device)
-* multiscale_spectral_loss: MSS (timbre fidelity, the same criterion across stages)
+* multiscale_spectral_loss: MSS (timbre fidelity)
 
 Depends on numpy + matplotlib (available on the eval side); shares the same metric definitions with the IDMT/MERT evaluation.
 """
@@ -87,7 +87,7 @@ def plot_confusion(true, pred, path, labels=ARTIC_LABELS, title="Confusion matri
 
 
 # --------------------------------------------------------------------------- #
-# Latency decomposition table (NFR-1: end to end <30ms)
+# Latency decomposition table (target: end to end <30ms)
 # --------------------------------------------------------------------------- #
 def measure_render_compute_ms(engine, n_voices=16, n_blocks=400):
     """Render compute time per block at full load; gc.disable reproduces performance conditions."""
@@ -148,7 +148,7 @@ def format_latency_table(rows, total):
     for name, ms, note in rows:
         v = f"{ms:8.2f}" if np.isfinite(ms) else "    n/a "
         lines.append(f"  {name:<16}{v}  {note}")
-    lines.append(f"  {'total':<16}{total:8.2f}  (NFR-1 target <30ms; the device buffer dominates)")
+    lines.append(f"  {'total':<16}{total:8.2f}  (target <30ms; the device buffer dominates)")
     return "\n".join(lines)
 
 

@@ -1,6 +1,6 @@
-"""Hand-labelling tool + recall computation: FR-5 acceptance (stage 4 Day4).
+"""Hand-labelling tool + onset recall computation.
 
-* compute_recall(detected, reference): recall/precision by onset + pitch matching (automatic acceptance & comparison with hand labels)
+* compute_recall(detected, reference): recall/precision by onset + pitch matching (automatic scoring and comparison with hand labels)
 * LabelTool: matplotlib click-to-play + key labelling (label 50 events for the confusion matrix/recall, for real material)
 
 Keys: p=pluck s=slide l=legato t=strum u=sustain  arrow keys switch event  Enter=play  w=save

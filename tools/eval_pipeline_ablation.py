@@ -1,14 +1,15 @@
-"""B2: loss at each step of the render pipeline: four conditions added step by step.
+"""Render pipeline ablation: where the vibrato contrast is lost, step by step.
 
-Conditions:
+Conditions, each adding one step:
   (1) raw: retrieved trajectories as is, no stretching, no anchoring
   (2) +stretch: time-stretched to the note duration
-  (3) +anchor: + intonation anchoring (mean subtracted)
-  (4) +label_proc: + label post-processing (=full)
+  (3) +anchor: intonation anchoring (mean subtracted)
+  (4) +label_proc: label post-processing (= full pipeline)
 
-The same 29 paired notes (same protocol as processing_ablation); the paired median ratio is computed at each step.
+Uses the same 29 paired notes and protocol as processing_ablation in
+tools/eval_quill.py and computes the paired median ratio at each step.
 
-Outputs: checkpoints/eval/pipeline_ablation.json + a terminal table
+Outputs: checkpoints/eval/pipeline_ablation.json and a terminal table
 """
 
 import json
@@ -46,7 +47,7 @@ MELODIES = {
 
 
 def vib_energy(pitch_cents, sr):
-    """3–9 Hz band energy from a pitch trajectory (cents), given sample rate."""
+    """3 to 9 Hz band energy of a pitch trajectory (cents) at the given sample rate."""
     N = len(pitch_cents)
     if N < 8:
         return 0.0
@@ -146,7 +147,7 @@ def main():
     conditions = ["raw", "stretch", "anchor", "label_proc"]
     results = {}
 
-    print("=== B2: loss at each render pipeline step (paired counterfactual) ===\n")
+    print("=== Render pipeline ablation (paired counterfactual) ===\n")
 
     for cond in conditions:
         logr_all = []
@@ -190,7 +191,7 @@ def main():
 
     out_path = OUT / "pipeline_ablation.json"
     out_path.write_text(json.dumps(results, indent=2, ensure_ascii=False))
-    print(f"\nSaved → {out_path}")
+    print(f"\nSaved -> {out_path}")
 
 
 if __name__ == "__main__":
