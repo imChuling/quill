@@ -20,6 +20,7 @@
     let notes = [], drag = null, preview = -1;
     let playing = false, recording = false, recHeadBeat = -1, playBeat = 0;
     let t0 = 0, recT0 = 0, timers = [], renderRAF = null;
+    let renderWait = false;   // neural playback: the audio is rendered first, the playhead waits at 0 until it starts
 
     const api = () => window.pywebview && window.pywebview.api;
     // notify the main page that the session changed (the main page debounces and persists)
@@ -65,7 +66,7 @@
 
     // ---- Render loop: playhead, viewport easing, redraw ----
     function renderLoop() {
-      if (playing) { playBeat = (performance.now() - t0) / 1000 / (60 / bpm); if (playBeat > lastEnd() + 0.12) { if (loopOn && notes.length) { play(); return; } stop(); } else followHead(playBeat); }
+      if (playing) { playBeat = renderWait ? 0 : (performance.now() - t0) / 1000 / (60 / bpm); if (playBeat > lastEnd() + 0.12) { if (loopOn && notes.length) { play(); return; } stop(); } else followHead(playBeat); }
       if (recording === true) { recHeadBeat = (performance.now() - recT0) / 1000 / (60 / bpm); followHead(recHeadBeat); }
       let moving = false;
       viewStart += (viewStartTarget - viewStart) * 0.25; if (Math.abs(viewStartTarget - viewStart) < 0.003) viewStart = viewStartTarget; else moving = true;
@@ -146,7 +147,8 @@
         const x = xOfBeat(n.start), y = yOfMidi(n.midi), w = Math.max(2 * dpr, (n.len / viewLen) * gridX());
         ctx.fillStyle = velColor(n.vel); ctx.fillRect(x, y + dpr, w, rh - 2 * dpr);
         ctx.fillStyle = 'rgba(255,255,255,.18)'; ctx.fillRect(x, y + dpr, w, Math.max(dpr, rh * 0.13));
-        // articulation marker: left colour bar, slide cyan, vibrato purple, legato cream
+        // articulation marker: left colour bar, slide cyan, vibrato purple, legato cream, straight grey
+        if (n.art === 'straight') { ctx.fillStyle = '#9aa3ad'; ctx.fillRect(x, y + dpr, 2.5 * dpr, rh - 2 * dpr); }
         if (n.art === 'slide') { ctx.fillStyle = '#7ec8c9'; ctx.fillRect(x, y + dpr, 2.5 * dpr, rh - 2 * dpr); }
         else if (n.art === 'vibrato') { ctx.fillStyle = '#c9a0e8'; ctx.fillRect(x, y + dpr, 2.5 * dpr, rh - 2 * dpr); }
         else if (n.art === 'legato') { ctx.fillStyle = '#f0e6cc'; ctx.fillRect(x, y + dpr, 2.5 * dpr, rh - 2 * dpr); }
@@ -200,7 +202,8 @@
       const m = document.createElement('div');
       m.style.cssText = 'position:fixed;z-index:9999;background:#1e1c16;border:1px solid rgba(176,141,79,.4);border-radius:6px;padding:4px 0;font-family:"Spline Sans Mono",monospace;font-size:11px;color:#e8e0cd;box-shadow:0 6px 20px rgba(0,0,0,.6);min-width:120px;';
       const items = [
-        { label: 'Plain', art: 'pluck', color: '#cdc3a8' },
+        { label: 'Auto · library decides', art: 'pluck', color: '#cdc3a8' },
+        { label: '— Straight', art: 'straight', color: '#9aa3ad' },
         { label: '~ Vibrato', art: 'vibrato', color: '#c9a0e8' },
         { label: '⤡ Slide', art: 'slide', color: '#7ec8c9' },
         { label: '⌇ Legato', art: 'legato', color: '#f0e6cc' },
@@ -228,8 +231,8 @@
         };
         m.appendChild(d);
       });
-      m.style.left = Math.min(e.clientX, window.innerWidth - 140) + 'px';
-      m.style.top = Math.min(e.clientY, window.innerHeight - 180) + 'px';
+      m.style.left = Math.min(e.clientX, window.innerWidth - 190) + 'px';
+      m.style.top = Math.min(e.clientY, window.innerHeight - 210) + 'px';
       document.body.appendChild(m);
       ctxMenu = m;
     }
@@ -251,7 +254,7 @@
 
     // ---- Playback options and metronome ----
     let metroOn = false, countinOn = false, loopOn = false;   // loop: restart from the beginning at the end
-    let neuralInst = '';                              // '' = off; otherwise a neural timbre name (from the backend list_instruments)
+    let neuralInst = 'tone:__default__';              // the page's starting pair (Synth Pad), so the first Play matches the label; '' = off, else a name from list_instruments
     let instruments = ['violin', 'trumpet', 'guitar', 'glass'];   // default order before the backend returns its list
     const neuralMode = () => !!neuralInst;
     const neuralOpts = () => ({ behavior: behaviorSrc || null, traj_gain: trajGain, vibrato_source: vibSource, randomness: vibRandom });
@@ -317,11 +320,19 @@
       playing = true; playBeat = 0; viewStart = 0; viewStartTarget = 0;
       const bd = 60 / bpm; t0 = performance.now();
       if (neuralMode() && api() && window.pywebview.api.play_notes_neural) {  // neural timbre (DDSP)
+        // The call returns once the render is done and the audio has been handed to the output. Starting the playhead
+        // at the click made it run ahead of the sound by the render time (a few seconds on a timbre's first use).
+        renderWait = true; const myT0 = t0;
         const p = window.pywebview.api.play_notes_neural(
           window.quillPiano.getNotes(), bpm, neuralInst,
           behaviorSrc || null, trajGain, vibSource, vibRandom);
         // A failed render (missing checkpoint, no torch, missing tone file) must not pass for a silent take.
-        if (p && p.then) p.then(r => { if (playing && r && r.ok === false) { if (window.quillToast) window.quillToast(r.msg || 'Render failed', 'err'); stop(); } }).catch(() => {});
+        if (p && p.then) p.then(r => {
+          if (!playing || t0 !== myT0) return;                              // stopped or restarted while rendering
+          if (r && r.ok === false) { if (window.quillToast) window.quillToast(r.msg || 'Render failed', 'err'); stop(); return; }
+          t0 = performance.now(); renderWait = false;
+        }).catch(() => { if (playing && t0 === myT0) { t0 = performance.now(); renderWait = false; } });
+        else renderWait = false;
       } else if (api() && window.pywebview.api.play_notes) {               // hand the whole thing to sample-accurate engine scheduling, notes and click share a clock
         window.pywebview.api.play_notes(window.quillPiano.getNotes(), bpm, metroOn, BPB);
       } else {                                                             // browser fallback: setTimeout triggers each note
@@ -336,7 +347,7 @@
       kick();
     }
     function stop() {
-      playing = false; timers.forEach(clearTimeout); timers = [];
+      playing = false; renderWait = false; timers.forEach(clearTimeout); timers = [];
       stopMetro();
       if (api() && window.pywebview.api.stop_playback) window.pywebview.api.stop_playback();   // cancel the engine plan + release notes
       else if (api()) notes.forEach(n => window.pywebview.api.note_off(n.midi));
@@ -411,6 +422,8 @@
           .map(n => ({ midi: Math.round(+n.midi), start: Math.max(0, +n.start / bd), len: +n.len / bd, vel: clamp(Math.round(+n.vel || 100), 1, 127), ...articulationOf(n) }));
         viewStartTarget = 0; centerOnNotes(); kick();
       },
+      // draw now at the target view, without waiting for animation frames (the page calls this while the window is covered)
+      redraw: () => { if (!playing && recording !== true) { viewStart = viewStartTarget; viewLo = viewLoTarget; } draw(); },
       getState: () => ({ bpm, notes: window.quillPiano.getNotes(), neural: neuralInst, behavior: behaviorSrc, traj_gain: trajGain, vib_source: vibSource, vib_random: vibRandom }),
       // session restore. Order: BPM first, then notes (beats depend on BPM), options last
       applyState: (st) => {

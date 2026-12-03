@@ -4,9 +4,15 @@ Quill learns how an instrument sounds and how it is played as two separate asset
 can mix them: play a wine glass with a violinist's vibrato, or a trumpet with a guitarist's
 slides.
 
-[![Demo](https://img.shields.io/badge/Demo-YouTube-daa520?style=flat&labelColor=100d08)](https://www.youtube.com/watch?v=EhepbJxW9SM)
+[![Demo](https://img.shields.io/badge/Demo-YouTube-daa520?style=flat&labelColor=100d08)](https://youtu.be/AvYoA9-lOm8)
 [![ISMIR 2026](https://img.shields.io/badge/ISMIR_2026-Late--Breaking_Demo-daa520?style=flat&labelColor=241f14)](https://ismir2026program.ismir.net/lbd_613.html#details)
 [![License](https://img.shields.io/badge/License-CC_BY--NC_4.0-c5962b?style=flat&labelColor=100d08)](https://creativecommons.org/licenses/by-nc/4.0/)
+[![Platform](https://img.shields.io/badge/Desktop_app-macOS_tested-6fae7a?style=flat&labelColor=100d08)](#platform-support)
+
+> [!IMPORTANT]
+> **I build and test the desktop app on macOS, and that is the stable version.**
+> **I have never run it on Windows.** I have not run the app on Linux either; only the tests
+> for the core algorithms run there (Ubuntu, in CI). More in [Platform support](#platform-support).
 
 ## Overview
 
@@ -125,6 +131,52 @@ playing and behavior extraction need no checkpoints. The neural timbres and **BA
 (which fine-tunes a neural timbre from a take of 8 s or more) need trained DDSP models in
 `checkpoints/`, which you have to train yourself (see [Reproduce the paper](#reproduce-the-paper)). Class-compliant MIDI keyboards work out of
 the box.
+
+### Platform support
+
+| | Desktop app | Core tests |
+|---|---|---|
+| **macOS** (M2, macOS 15) | **tested, stable** | pass |
+| **Windows** | **never run** | never run |
+| **Linux** | never run | run on Ubuntu in CI |
+
+Nothing in the code is tied to macOS except the Dock icon, which other systems skip, so it may
+well work elsewhere. I just have not tried. The CI has no sound card and no window, so it tests
+capture, the synthesis engine, retrieval and DDSP rendering, and not the app.
+
+If you try it on Windows or Linux, these are the things I would check first:
+
+- **Window.** pywebview needs Edge WebView2 on Windows and a GTK or Qt web view on Linux. The
+  page was only ever laid out in WebKit on macOS.
+- **Audio latency.** The engine renders 256-sample blocks. On Windows the default audio driver
+  adds far more delay than that; pick a WASAPI or ASIO device in the settings panel.
+- **MIDI.** python-rtmidi needs ALSA or JACK on Linux.
+- **Training speed.** DDSP training and BAKE DDSP use the Apple GPU when there is one and the
+  CPU otherwise. There is no CUDA branch for training yet, so baking is slow on other machines.
+- **Note transcription.** basic-pitch uses its Core ML backend on macOS and needs one of its
+  other backends elsewhere.
+
+The HTTP render service (`ui/render_service.py`) opens no window and plays no real-time audio,
+so it is the part most likely to run unchanged on another system.
+
+### What the desktop app does differently from the paper
+
+The evaluation scripts and the HTTP render service render as the paper describes. The desktop
+app adds the rules below. Each is a named constant or method in the code, and none of them
+changes a number in the paper.
+
+| In the app | Why | Where |
+|---|---|---|
+| An unmarked note may be played with vibrato when the library's nearest note has clear vibrato; a note marked *Straight* never is | the paper low-passes every plain note at 3 Hz, so a violin library and a trumpet library play unmarked notes almost alike | `ConditionedNN.enable_auto_vibrato` |
+| Vibrato-labeled library notes that do not vibrate are left out of vibrato retrieval | 13% of the URMP violin's labeled notes of 0.5 s or more barely oscillate | `ConditionedNN.drop_weak_vibrato` |
+| Where real vibrato is rare in a library, a vibrato label is decided like an unmarked note | 4% of the URMP trumpet's labeled notes vibrate; the rest wobble without a rate | `ConditionedNN.vibrato_rare` |
+| The glass library never plays vibrato, and its phrases start over about 100 ms | its labeled notes are the beating of two vibration modes 2 to 7 Hz apart; recorded glass notes rise in 45 to 200 ms | `UI_FIXED_PITCH_BEHAVIORS`, `UI_BEHAVIOR_ATTACK_S` |
+| The DDSP noise branch is removed below the played pitch | every trained noise branch puts most of its energy at 0 to 120 Hz, a rumble under the note | `UI_NOISE_LOWCUT` |
+| Only harmonics the model was trained on are sounded | a harmonic number that was above Nyquist for every training note is untrained; below the trained range it is heard, e.g. the glass model under C4 has as much energy at 6 to 7 kHz as in its fundamental | `UI_TIMBRE_F0_FLOOR` |
+| A note is centered on the score pitch by its held part, not its mean | with the mean, a source note with an attack scoop or a tracking jump sits up to 50 cents off for its whole length (7 of 216 test notes with the guitar library) | `sustain_anchor` |
+| A phrase ends with a 0.15 s release | the control stream otherwise stops while the note is still at about -16 dB | `UI_RELEASE_S` |
+| The keys play a neural timbre through a stand-in sampled from its model at every whole tone from C2 to C7 | a DDSP model has no real-time voice; one analyzed note does not hold the spectrum of the other pitches | `load_timbre_proxy` |
+| Violin and trumpet use app-only checkpoints when the files exist | brighter timbres distilled from MIDI-DDSP; see the model cards | `UI_TIMBRE_CKPT` |
 
 ## Checkpoints
 

@@ -48,6 +48,30 @@ spectral loss.
 - **Published**: no; the model does not sound good enough to release
 - **SHA-256**: `bdc153946fec299a07943950fa0e014c5663e481e0c8d2e5fedac6f0c5fb012e`
 
+## Desktop-app timbre models (not used in the paper)
+
+Same architecture as above. The desktop app loads these in place of the paper's violin and
+trumpet models when the file exists (`UI_TIMBRE_CKPT` in `neural/neural_take.py`). The
+evaluation scripts and the web render service always load the paper checkpoints, so the
+paper's numbers do not depend on these files. Deleting a file returns the app to the paper
+model.
+
+### ddsp_mididdsp_vn.pt
+
+- **Source**: timbre distillation from the pretrained MIDI-DDSP violin (Wu et al., ICLR 2022; code and weights Apache 2.0, trained on URMP)
+- **Training data**: 44 phrases, about 392 s of 16 kHz audio, synthesized by MIDI-DDSP from seeded random diatonic phrases of 6 to 10 notes (MIDI 55 to 88); the dry synthesizer output is used, taken before MIDI-DDSP's learned room reverb
+- **Steps**: fine-tuned from `ddsp_urmp_vn_12k.pt` for 4,000 steps, keeping the weights with the best validation loss (step 2,500)
+- **Published**: no; the teacher was trained on URMP
+- **SHA-256**: `c6c90f44d680c1a65555136186b85d9a69a79254a024f2e1d9bf7023436d009e`
+
+### ddsp_mididdsp_tpt.pt
+
+- **Source**: timbre distillation from the pretrained MIDI-DDSP trumpet, same method as the violin
+- **Training data**: 40 phrases, about 372 s of 16 kHz dry synthesizer output (MIDI 54 to 82)
+- **Steps**: fine-tuned from `ddsp_urmp_tpt_12k.pt` for 3,000 steps, keeping the weights with the best validation loss (step 2,750)
+- **Published**: no; the teacher was trained on URMP
+- **SHA-256**: `03cb968a148c22a4b8b1ec86362c032ad43cf6c95fa96b94e48d586f2ee199e3`
+
 ## Behavior distillation model
 
 ### behavior_distilled.pt

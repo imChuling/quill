@@ -147,6 +147,8 @@ def control_from_behavior(
     energy_gain=0.5,
     inner_rule=True,
     preserve_vibrato_rate=False,
+    attack_s=None,
+    sustain_anchor=False,
 ):
     """score + behavior model -> (f0[1,T,1], loud[1,T,1]) control stream.
 
@@ -175,6 +177,13 @@ def control_from_behavior(
                so each note starts 20 ms early and the offset accumulates (16 sixteenth notes end about 300 ms early).
                If True the overlap takes half from each side, note changes fall on the score grid and the
                control stream is exactly as long as the score.
+    sustain_anchor: how a plain or vibrato trajectory is centered on the score pitch. False (default, paper behavior)
+              subtracts the mean of the whole note. True subtracts the median of its last 60%, so the held part of
+              the note is in tune and an attack scoop or a tracking jump early in the source note stays where it
+              was: with the mean, such a note sits sharp or flat for its whole length (up to the 50 cent clamp).
+    attack_s: phrase-start attack of the sustain envelope. None (default, paper behavior) is the bowed-string rule, a
+              30 ms linear ramp. A value in seconds gives a smooth (smoothstep) rise of that length, for a source that
+              speaks more slowly (the desktop app uses it for the rubbed glass).
     preserve_vibrato_rate: use recorded cycle durations for retrieved vibrato. The app enables this;
                           the default keeps the paper's evaluation protocol.
     connection: if None (default) every note change inside a phrase follows the slurred rule (a nearly fixed dip). Given a
@@ -234,7 +243,16 @@ def control_from_behavior(
         feat = np.array(base_feat, np.float32)
 
         art_i = int(note.get("art", 0))
-        retime = preserve_vibrato_rate and art_i == 1 and vibrato_source == "retrieval"
+        # A library in auto-vibrato mode (desktop app, see ConditionedNN.enable_auto_vibrato) decides for a plain note
+        # whether it is played with vibrato: the note it retrieves may come from its clear-vibrato entries.
+        # In a library where real vibrato is rare (vibrato_rare, e.g. the trumpet) a vibrato label is decided the same way:
+        # its labeled notes mostly wobble without a vibrato rate, and playing them as vibrato sounds unsteady.
+        # A note marked "straight" is plain by the user's decision: it searches the plain entries only.
+        straight = art_i == 0 and bool(note.get("straight"))
+        auto = bool(getattr(behavior_model, "auto_vibrato", False)) and not straight and (
+            art_i == 0 or (art_i == 1 and bool(getattr(behavior_model, "vibrato_rare", False)))
+        )
+        retime = preserve_vibrato_rate and (art_i == 1 or auto) and vibrato_source == "retrieval"
         retrieve = getattr(behavior_model, "predict_with_duration", None) if retime else None
         kwargs = {}
         if (
@@ -243,11 +261,19 @@ def control_from_behavior(
             and getattr(behavior_model, "supports_concat", False)
         ):
             kwargs = dict(prev_traj=prev_traj, concat_lambda=concat_lambda, contiguity=contiguity)
+        if straight and getattr(behavior_model, "auto_vibrato", False):
+            kwargs = dict(kwargs, plain_only=True)
         if retrieve is None:
             traj = behavior_model.predict(feat, **kwargs)
             source_duration = None
         else:
             traj, source_duration = retrieve(feat, **kwargs)
+        if auto:
+            if behavior_model.picked_vibrato():
+                art_i = 1  # the retrieved note vibrates: process it as a vibrato note from here on
+            else:
+                art_i = 0
+                source_duration = None
         pitch_d = np.interp(np.linspace(0, 1, n), np.linspace(0, 1, 48), traj[0])
         if source_duration is not None:
             from neural.vibrato_retime import retime_cycles
@@ -263,7 +289,12 @@ def control_from_behavior(
             )
         # Intonation anchoring: recorded trajectories carry the performer's tuning error (mean ≠ 0), and traj_gain would amplify it.
         # Plain and vibrato notes subtract the trajectory mean (keep shape, remove bias). Slides anchor the tail so they land on the target note.
-        anchor = pitch_d[-max(1, n // 4) :].mean() if art_i == 2 else pitch_d.mean()
+        if art_i == 2:
+            anchor = pitch_d[-max(1, n // 4) :].mean()
+        elif sustain_anchor and n >= 8:
+            anchor = float(np.median(pitch_d[int(0.4 * n) :]))
+        else:
+            anchor = pitch_d.mean()
         pitch_d = (pitch_d - anchor) * traj_gain
 
         # Slide interval alignment: retrieval features carry no interval direction, so a retrieved slide may not match the
@@ -333,6 +364,11 @@ def control_from_behavior(
 
             cutoff = 3.0  # Hz
             nyq = FPS / 2.0
+            if sustain_anchor:
+                # Clamp before the filter too: a jump of several hundred cents early in the source note (a tracking
+                # error, a pluck transient) otherwise rings through the low-pass and leaves the held part 15 to 25
+                # cents off even though it was centered.
+                pitch_d = np.clip(pitch_d, -50.0, 50.0)
             if cutoff < nyq:
                 sos = butter(2, cutoff / nyq, btype="low", output="sos")
                 pitch_d = sosfiltfilt(sos, pitch_d)
@@ -386,7 +422,11 @@ def control_from_behavior(
             # Bowed-string envelope by position in the phrase. Notes inside a phrase are slurred and do not re-attack;
             # otherwise every boundary gets a -13 dB pit and the line stutters (worst inside slides).
             base = np.ones(n)
-            if i == 0:
+            if i == 0 and attack_s is not None:
+                a = max(1, min(int(float(attack_s) * FPS), n // 2))
+                u = np.linspace(0.0, 1.0, a)
+                base[:a] = 0.05 + 0.95 * (u * u * (3.0 - 2.0 * u))  # phrase start, the source's own attack time
+            elif i == 0:
                 a = max(1, int(0.03 * FPS))
                 base[:a] = np.linspace(0.05, 1.0, a)  # phrase start: a real attack
             elif not inner_rule:

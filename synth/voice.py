@@ -64,6 +64,7 @@ class Voice:
         ki = np.arange(K, dtype=np.float64)
         self._init_phase = (np.pi * ki * (ki + 1.0) / max(K, 1)) % (2.0 * np.pi)
         self.gain_k = np.zeros(K, dtype=np.float64)
+        self._noise_mul = 1.0  # noise-level multiplier at the played pitch (pitch-mapped instruments), set with gain_k
         self._gain_buf = np.zeros(K, dtype=np.float64)  # write buffer for spectral trajectory/tilt, no allocation on the hot path
         self._gain_prev = np.zeros(K, dtype=np.float64)  # gain of the previous block, start point of the kernel's in-block interpolation
         self.ratio = np.arange(1, K + 1, dtype=np.float64)
@@ -258,7 +259,11 @@ class Voice:
 
         v = max(0, min(127, int(vel))) / 127.0
         self.vel_loud = v ** float(vel_cfg["loud_exp"])
-        self._tilt = -(1.0 - v) * float(vel_cfg["tilt_db_oct"])  # dB/oct, softer notes are darker
+        # dB/oct, softer notes are darker. A pitch-mapped instrument was sampled from a model that the piano roll renders
+        # at velocity 100 with no velocity tilt, so its neutral point is velocity 100 (harder is brighter than the
+        # sampled spectrum, softer darker); other instruments keep full velocity as the neutral point.
+        v_ref = 100.0 / 127.0 if getattr(inst, "pitch_map_H", None) is not None else 1.0
+        self._tilt = -(v_ref - v) * float(vel_cfg["tilt_db_oct"])
         self._grain_scale = 0.6 + 0.6 * v  # velocity -> attack grain share, harder notes have a more prominent transient
         if getattr(inst, "atk_traj", None) is not None:
             self._grain_scale *= _GRAIN_WITH_ATK  # when the harmonic layer produces the pluck itself, the pasted grain becomes a light accent
@@ -291,6 +296,27 @@ class Voice:
         """
         inst = self._inst
         K = self.K
+        pm = getattr(inst, "pitch_map_H", None)
+        if pm is not None:
+            # The source was sampled across pitch: take its harmonic amplitudes at the played pitch (linear between the two
+            # nearest sampled pitches, held at the ends). No envelope guess is needed.
+            lf = inst.pitch_map_logf0
+            x = np.log2(max(float(f0_play), 1e-6))
+            j = int(np.searchsorted(lf, x))
+            if j <= 0:
+                g = pm[0, :K].copy()
+            elif j >= len(lf):
+                g = pm[-1, :K].copy()
+            else:
+                w = (x - lf[j - 1]) / (lf[j] - lf[j - 1])
+                g = pm[j - 1, :K] * (1.0 - w) + pm[j, :K] * w
+            self._noise_mul = inst.noise_mul_at(f0_play)
+            g = g * (10.0 ** (self._tilt * inst.oct_k[:K] / 20.0))
+            gmax = float(np.max(np.abs(g))) if K else 0.0
+            if gmax > 0:
+                g[np.abs(g) < 1e-3 * gmax] = 0.0
+            return g
+        self._noise_mul = 1.0
         Hs = inst.H_steady[:K]
         ratio = inst.ratio_k[:K]
         xp = ratio * inst.f0_ref  # absolute frequencies of the snapshot components, i.e. envelope sample points
@@ -652,7 +678,7 @@ class Voice:
 
         # noise texture (table lookup, ADSR-scaled); fixed table plus reset pointer keeps renders reproducible
         tbl = inst.noise_table
-        nl = inst.noise_level
+        nl = inst.noise_level * self._noise_mul  # pitch-mapped sources carry their noise level per pitch
         if ctl and self._ctl_nz is not None:  # the behaviour library's breath/friction motion, flatness residual -> multiplier
             nl = nl * self._ctl_aux(self._ctl_nz, s0 + n // 2)
         # slide friction is injected as an absolute amount, independent of the Air/Noise floor, but still uses the source's own noise texture
@@ -663,6 +689,11 @@ class Voice:
         if nl > 0 and len(tbl) > 0:
             np_ = self.noise_pos
             env_mid = 0.5 * (env_a + env_b) * self.vel_loud * nl * live_amp
+            if getattr(inst, "pitch_map_H", None) is not None:
+                # A pitch-mapped instrument stands in for a model whose noise comes and goes with the note. Follow the
+                # harmonic level (fade-in, control-stream loudness, release) instead of the bare ADSR: otherwise the
+                # noise is at full level in the first tens of ms of a key press, before the tone, and reads as a burst.
+                env_mid = 0.5 * (loud_a + loud_b) * nl
             if np_ + n <= len(tbl):
                 block[:n] += tbl[np_ : np_ + n] * env_mid
                 self.noise_pos = (np_ + n) % len(tbl)

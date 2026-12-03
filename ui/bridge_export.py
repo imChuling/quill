@@ -66,8 +66,10 @@ class BridgeExportMixin:
                 eng = Engine(inst, eval_mode=True)
                 evs = self._take_events(notes)
                 dur = max(float(n["start"]) + float(n["len"]) for n in notes) + 1.5
-                y = eng.render_offline(evs, dur)
-                sf.write(str(path), np.asarray(y, np.float32), eng.sr)
+                from neural.loudness import level
+
+                y = level(eng.render_offline(evs, dur), eng.sr)  # same loudness as the neural export
+                sf.write(str(path), y, eng.sr)
             return {"ok": True, "path": str(path)}
         except Exception as e:
             return {"ok": False, "msg": str(e)[:80]}

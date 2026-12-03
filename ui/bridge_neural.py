@@ -18,6 +18,7 @@ class BridgeNeuralMixin:
             from neural.neural_take import get_neural_take
 
             self._neural_take = get_neural_take()
+            self._neural_take.ui_timbres = True  # the app's own violin and trumpet checkpoints, when present
         return self._neural_take
 
     def _neural_postfx(self):
@@ -72,7 +73,7 @@ class BridgeNeuralMixin:
         return y, sr
 
     def _render_neural_once(self, notes, instrument, opts=None):
-        from neural.neural_take import UI_RENDER_DEFAULTS
+        from neural.neural_take import UI_NOISE_LOWCUT, UI_RELEASE_S, UI_RENDER_DEFAULTS
 
         o = opts or {}
         behavior = o.get("behavior") or None
@@ -85,10 +86,12 @@ class BridgeNeuralMixin:
             notes,
             instrument=instrument,
             behavior=behavior,
-            traj_gain=float(o.get("traj_gain", 1.0)),
+            traj_gain=float(o.get("traj_gain", 1.0)) * float(getattr(self, "_live_gain", 1.0)),  # Intensity knob
             vibrato_source=o.get("vibrato_source", "retrieval"),
             randomness=float(o.get("randomness", 0.3)),
             **{k: float(o.get(k, v)) for k, v in UI_RENDER_DEFAULTS.items()},
+            release_s=float(o.get("release_s", UI_RELEASE_S)),
+            noise_lowcut=float(o.get("noise_lowcut", UI_NOISE_LOWCUT)),
             postfx=self._neural_postfx(),
         )
 

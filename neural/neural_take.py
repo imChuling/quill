@@ -54,6 +54,53 @@ INSTRUMENTS = {
     },
 }
 
+# Timbre checkpoints for the desktop app only. When the file exists, the app renders that built-in timbre with it; the
+# behavior library stays the one in INSTRUMENTS. Eval scripts and the web demo leave ui_timbres off, so the paper's
+# numbers still trace to INSTRUMENTS. Both are distilled from MIDI-DDSP (see checkpoints/MODEL_CARDS.md). Deleting a
+# file puts the app back on the paper checkpoint.
+UI_TIMBRE_CKPT = {
+    "violin": CKPT_DIR / "ddsp_mididdsp_vn.pt",
+    "trumpet": CKPT_DIR / "ddsp_mididdsp_tpt.pt",
+}
+
+
+# Behavior sources whose instrument cannot move its pitch. In glass_style.npz the notes labeled "vibrato" are not vibrato:
+# a rubbed glass has vibration modes a few Hz apart (2 to 7 Hz in the source recording) and their beating reads as
+# irregular pitch movement of 20 to 60 cents; none of those notes has a 4.5 to 7.5 Hz oscillation. The desktop app
+# therefore renders a vibrato label as plain with these sources: retrieval uses the plain notes and the plain-note
+# processing keeps only drift below 3 Hz. Evaluation scripts and the web service keep the labels (paper behavior).
+UI_FIXED_PITCH_BEHAVIORS = frozenset({"glass"})
+
+
+# Desktop app only: phrase-start attack time (control_from_behavior attack_s) for behavior sources that speak more
+# slowly than the 30 ms bowed-string rule. Glass: in the source recording the seven notes that start from silence rise
+# from 10% to 90% of their level in 45 to 200 ms, median 104 ms. 0.18 s of smoothstep in the control gives a 10-to-90%
+# rise of about 110 ms on the keys and 65 to 80 ms in the piano roll (the loudness mapping steepens the curve). With
+# the 30 ms rule a glass key reached full level in 16 ms and the first 60 ms carried 18 dB more energy off the note.
+UI_BEHAVIOR_ATTACK_S = {"glass": 0.18}
+
+# Desktop app only: the lowest pitch (Hz) each built-in timbre model was trained on. A DDSP harmonic number k was
+# trained only if k times some training pitch was below Nyquist (8 kHz); the outputs for higher k are untrained. In
+# the trained range they are above Nyquist and silent. Below it they are heard: the glass model, trained on 394 Hz
+# and up, puts as much energy at 6 to 7 kHz (harmonics 47 to 60) as in the fundamental for any note under C4, and the
+# violin and trumpet models do the same under about E3. The app sounds harmonics 1..floor(8000 / pitch floor) only.
+# Glass: 1st percentile of pYIN f0 over its 13 training files. Violin and trumpet: lowest note of the URMP parts and
+# of the MIDI-DDSP teacher phrases (MIDI 55 and 54).
+UI_TIMBRE_F0_FLOOR = {"glass": 394.0, "violin": 196.0, "trumpet": 185.0}
+
+
+def ui_harm_max(instrument, sr=16000):
+    """Highest trained harmonic number of a built-in timbre (see UI_TIMBRE_F0_FLOOR), or None when unknown."""
+    floor = UI_TIMBRE_F0_FLOOR.get(str(instrument))
+    return int((sr / 2.0) // floor) if floor else None
+
+
+def timbre_ckpt(name, ui=False):
+    """Checkpoint a built-in timbre renders with: the app's own one if ui is set and the file exists, else the paper's."""
+    p = UI_TIMBRE_CKPT.get(name) if ui else None
+    return p if p is not None and p.exists() else INSTRUMENTS[name]["ckpt"]
+
+
 # behavior-only sources (trajectory library, no DDSP timbre): usable as behavior, not as instrument.
 BEHAVIOR_ONLY: dict = {}
 
@@ -65,8 +112,11 @@ VIBRATO_INST_IDX = {"violin": 0, "guitar": 2}
 
 # Default performance parameters for the UI (desktop piano roll and web). They are not render() defaults so that eval
 # scripts keep the λ=0 / timing=0 baseline. The same holds for grid_lock and preserve_vibrato_rate: off in eval
-# (paper behavior), on in the UI.
+# (paper behavior), on in the UI. target_lufs levels every UI render to one loudness; eval keeps peak normalization.
+# legato_dip makes the piano roll's Legato label audible (see render); eval leaves every note change on the rule.
 UI_RENDER_DEFAULTS = {
+    "target_lufs": -18.0,
+    "legato_dip": 0.5,
     "timing": 0.5,
     "continuity": 1.0,
     "contiguity": 1.0,
@@ -74,6 +124,17 @@ UI_RENDER_DEFAULTS = {
     "grid_lock": 1.0,
     "preserve_vibrato_rate": 1.0,
 }
+
+
+# Phrase-end release for the desktop app's DDSP timbres. Without it the control stream stops 60 ms into the bow-release
+# ramp and the audio is cut at about -16 dB. The web service keeps 0 so its clip length still matches the note table.
+UI_RELEASE_S = 0.15
+
+# Desktop app only: drop the DDSP noise branch below the played pitch (DDSP.forward noise_lowcut). All four trained
+# noise branches put most of their energy into the lowest band, 0 to about 120 Hz, at 25 to 38 dB under the harmonics:
+# a low rumble that is no part of the instrument and is audible under a pure tone such as the glass. Evaluation scripts
+# and the web service keep the branch as trained.
+UI_NOISE_LOWCUT = 1.0
 
 
 def available_instruments():
@@ -165,6 +226,76 @@ class ConditionedNN:
 
     supports_concat = True  # predict() accepts prev_traj/concat_lambda/contiguity (the distilled model does not)
 
+    auto_vibrato = False  # enable_auto_vibrato turns it on (desktop app); control_from_behavior reads it
+    vibrato_rare = False  # set with it: under a quarter of the long vibrato-labeled entries carry clear vibrato
+
+    def _clear_vibrato(self, i, min_pp=15.0, min_share=0.5):
+        """True if entry i's pitch trajectory carries vibrato: after removing a quadratic trend it moves at least
+        min_pp cents peak to peak and has at least min_share of its 1 to 12 Hz modulation energy at 4.5 to 7.5 Hz."""
+        dur = float(self.features[i, 1])
+        c = self.trajectories[i, 0].astype(np.float64)
+        n = len(c)
+        x = np.linspace(-1.0, 1.0, n)
+        r = (c - np.polyval(np.polyfit(x, c, 2), x))[int(0.1 * n) : int(0.9 * n)]
+        fps = n / max(dur, 1e-3)
+        spec = np.abs(np.fft.rfft(r * np.hanning(len(r)), 1024)) ** 2
+        fr = np.fft.rfftfreq(1024, 1.0 / fps)
+        band = (fr >= 1.0) & (fr <= min(12.0, fps / 2.0))
+        vib = (fr >= 4.5) & (fr <= 7.5)
+        share = spec[vib].sum() / (spec[band].sum() + 1e-12) if vib.any() else 0.0
+        return bool((r.max() - r.min() >= min_pp) and (share >= min_share))
+
+    def enable_auto_vibrato(self, min_dur=0.5):
+        """Let the library decide how a plain (unmarked) note is played. Returns the number of vibrato entries opened to
+        plain queries.
+
+        A plain query then searches the plain entries plus the vibrato-labeled entries of at least min_dur seconds that
+        carry clear vibrato (_clear_vibrato). When one of those is the nearest, the note is processed as a vibrato note.
+        A violin library, where most long notes vibrate, gives long plain notes vibrato; a trumpet library, with a
+        handful of such entries, almost never does. Slide queries and timing retrieval are unchanged.
+        Vibrato queries are unchanged too, unless real vibrato is rare in the library: when under a quarter of its
+        long vibrato-labeled entries are clear (URMP trumpet: 4%), vibrato_rare is set and a vibrato query is answered
+        like a plain one, so the label does not pull in notes that only wobble. A library with labeled notes but no
+        clear vibrato at all (a rubbed glass, whose labeled notes are mode beating) plays every plain or vibrato
+        query from its plain entries.
+        Nothing is enabled for a library without labels or without vibrato-labeled entries."""
+        if not self.use_art or 0 not in self._pools or 1 not in self._pools:
+            return 0
+        long_vib = [int(i) for i in self._pools[1] if float(self.features[i, 1]) >= min_dur]
+        clear = [i for i in long_vib if self._clear_vibrato(i)]
+        self.vibrato_rare = len(clear) < 0.25 * max(len(long_vib), 1)  # also when nothing labeled vibrates
+        self._auto_vib = frozenset(clear)
+        self._auto_pool = np.sort(np.concatenate([self._pools[0], np.asarray(clear, dtype=self._pools[0].dtype)]))
+        self.auto_vibrato = True
+        return len(clear)
+
+    def picked_vibrato(self):
+        """True if the last retrieved entry is one of the clear-vibrato entries opened by enable_auto_vibrato."""
+        return self.auto_vibrato and self.last_idx is not None and int(self.last_idx) in self._auto_vib
+
+    def drop_weak_vibrato(self, min_pp=15.0, min_share=0.5, min_dur=0.5, min_keep=200):
+        """Take vibrato-labeled entries that carry no vibrato out of the vibrato pool. Returns how many were dropped.
+
+        The label comes from an extraction rule and some labeled notes barely oscillate (13% of the URMP violin notes of
+        0.5 s or longer). An entry stays if its pitch trajectory, after removing a quadratic trend, moves at least min_pp
+        cents peak to peak and has at least min_share of its 1 to 12 Hz modulation energy between 4.5 and 7.5 Hz.
+        Entries shorter than min_dur hold too few cycles to judge and stay. Nothing changes when fewer than min_keep
+        entries would remain (a library with little real vibrato, such as the URMP trumpet) or when the library has no
+        labels. Only the pool index changes: plain and slide retrieval are untouched."""
+        if not self.use_art or 1 not in self._pools:
+            return 0
+        pool = self._pools[1]
+        keep = np.ones(len(pool), bool)
+        for j, i in enumerate(pool):
+            if float(self.features[i, 1]) < min_dur:
+                continue
+            keep[j] = self._clear_vibrato(int(i), min_pp, min_share)
+        if int(keep.sum()) < min_keep or keep.all():
+            return 0
+        self._pools = dict(self._pools)  # clones made before this call keep their own view
+        self._pools[1] = pool[keep]
+        return int((~keep).sum())
+
     def clone(self):
         """Shallow copy sharing all arrays, with only its own last_idx.
 
@@ -212,12 +343,14 @@ class ConditionedNN:
 
     _CONCAT_EDGE = 4  # number of edge frames averaged for the concatenation cost
 
-    def _pool_and_dist(self, feat):
-        """Given a feature vector, return (pool indices, context distances)."""
+    def _pool_and_dist(self, feat, plain_only=False):
+        """Given a feature vector, return (pool indices, context distances). plain_only keeps a plain query on the
+        plain entries even in auto-vibrato mode (a note the user marked "straight")."""
         feat = np.asarray(feat, dtype=np.float32)
         if self.use_art:
             a = int(round(float(feat[6]))) if len(feat) >= 7 else 0
-            pool = self._pools.get(a)
+            auto = self.auto_vibrato and not plain_only and (a == 0 or (a == 1 and self.vibrato_rare))
+            pool = self._auto_pool if auto else self._pools.get(a)
             if pool is None or len(pool) == 0:
                 pool = np.arange(len(self.base))
         else:
@@ -226,8 +359,8 @@ class ConditionedNN:
         dist = np.linalg.norm(self._norm[pool] - q, axis=1)
         return pool, dist
 
-    def _nearest(self, feat):
-        pool, dist = self._pool_and_dist(feat)
+    def _nearest(self, feat, plain_only=False):
+        pool, dist = self._pool_and_dist(feat, plain_only)
         return int(pool[int(np.argmin(dist))])
 
     def _contig_key(self, idx):
@@ -239,26 +372,26 @@ class ConditionedNN:
         ni = m.get("note_idx")
         return (str(tr), int(ni)) if tr is not None and ni is not None else None
 
-    def predict(self, feat, prev_traj=None, concat_lambda=0.0, contiguity=0.0):
+    def predict(self, feat, prev_traj=None, concat_lambda=0.0, contiguity=0.0, plain_only=False):
         """Retrieve one (4,48) trajectory.
 
         concat_lambda > 0: rerank the top 8 by concatenation cost against the previous note's endpoint. contiguity > 0: a candidate
         that directly follows the previous pick in its source (same track, note_idx+1) has its cost reduced by contiguity, so a
         phrase tends to come from one recorded phrase. The chosen library index is stored in self.last_idx.
         """
-        return self.predict_with_duration(feat, prev_traj, concat_lambda, contiguity)[0]
+        return self.predict_with_duration(feat, prev_traj, concat_lambda, contiguity, plain_only)[0]
 
-    def predict_with_duration(self, feat, prev_traj=None, concat_lambda=0.0, contiguity=0.0):
+    def predict_with_duration(self, feat, prev_traj=None, concat_lambda=0.0, contiguity=0.0, plain_only=False):
         """Return the selected trajectory and its recorded duration from the same library row."""
-        idx = self._select(feat, prev_traj, concat_lambda, contiguity)
+        idx = self._select(feat, prev_traj, concat_lambda, contiguity, plain_only)
         self.last_idx = idx
         return self.trajectories[idx], float(self.features[idx, 1])
 
-    def _select(self, feat, prev_traj, concat_lambda, contiguity):
+    def _select(self, feat, prev_traj, concat_lambda, contiguity, plain_only=False):
         last = getattr(self, "last_idx", None)
         if prev_traj is None or (concat_lambda <= 0 and contiguity <= 0):
-            return self._nearest(feat)
-        pool, dist = self._pool_and_dist(feat)
+            return self._nearest(feat, plain_only)
+        pool, dist = self._pool_and_dist(feat, plain_only)
         k = min(8, len(pool))
         top_k = np.argpartition(dist, k)[:k] if k < len(pool) else np.arange(len(pool))
         e = self._CONCAT_EDGE
@@ -381,6 +514,24 @@ def _load_meta(d):
         return None
 
 
+def _fade_release(y, n_frames, hop):
+    """Shape the last n_frames of y (the held release) in place: fade by 60 dB, never louder than the phrase end.
+
+    The held control frame sits far below the loudness range the decoders were trained on, and some of them (glass)
+    answer it with a level a few dB above the bow-release ramp. Each release frame is first capped at the RMS of the
+    three frames before the release, then the 60 dB fade is applied.
+    """
+    n = n_frames * hop
+    if n <= 0 or len(y) < n + 3 * hop:
+        return
+    tail = y[-n:]
+    ref = np.sqrt(np.mean(y[-n - 3 * hop : -n] ** 2)) + 1e-12
+    rms = np.sqrt(np.mean(tail.reshape(n_frames, hop) ** 2, axis=1)) + 1e-12
+    cap = np.minimum(1.0, ref / rms)
+    centres = (np.arange(n_frames) + 0.5) * hop
+    tail *= np.interp(np.arange(n), centres, cap) * 10.0 ** (-3.0 * np.linspace(0.0, 1.0, n))
+
+
 class _Voice:
     """A single instrument: trajectory library NN + DDSP model + envelope strategy."""
 
@@ -402,7 +553,7 @@ class _Voice:
 class NeuralTake:
     """Loads instruments on demand (about 1 s each the first time); render() reuses them. CPU is enough (about 80x real time)."""
 
-    def __init__(self, device=None):
+    def __init__(self, device=None, ui_timbres=False):
         import threading
 
         import torch
@@ -410,6 +561,7 @@ class NeuralTake:
         from neural.ddsp import SR
 
         self.sr = SR
+        self.ui_timbres = bool(ui_timbres)  # the desktop app turns this on (see UI_TIMBRE_CKPT, UI_FIXED_PITCH_BEHAVIORS)
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self._voices = {}
         self._custom_nns = {}
@@ -427,9 +579,22 @@ class NeuralTake:
             return self._voices[key]
         if instrument not in INSTRUMENTS:
             instrument = "violin"
-        if instrument not in self._voices:
-            self._voices[instrument] = _Voice(INSTRUMENTS[instrument], self.device)
-        return self._voices[instrument]
+        ckpt = timbre_ckpt(instrument, self.ui_timbres)
+        v = self._voices.get(instrument)
+        if v is None or getattr(v, "_ckpt", ckpt) != ckpt:
+            v = _Voice(dict(INSTRUMENTS[instrument], ckpt=ckpt), self.device)
+            v._ckpt = ckpt
+            self._voices[instrument] = v
+        if self.ui_timbres and not getattr(v, "_vib_pool_done", False):
+            # desktop app: a vibrato label retrieves only notes that do vibrate (evaluation keeps the full pool)
+            v._vib_pool_done = True
+            if hasattr(v.nn, "drop_weak_vibrato"):
+                v.nn.drop_weak_vibrato()
+            # ... and an unmarked note is played the way the library's player would play it. A fixed-pitch source
+            # (glass) stays plain: its labeled notes are not vibrato.
+            if hasattr(v.nn, "enable_auto_vibrato") and instrument not in UI_FIXED_PITCH_BEHAVIORS:
+                v.nn.enable_auto_vibrato()
+        return v
 
     def _custom_nn(self, name):
         """Load a behavior-only source (BEHAVIOR_ONLY) or a user library (user_styles) -> ConditionedNN."""
@@ -456,6 +621,8 @@ class NeuralTake:
             self._custom_nns[name] = ConditionedNN(
                 d["features"], d["trajectories"], meta=_load_meta(d)
             )
+            if self.ui_timbres:  # desktop app: a user library decides for unmarked notes like the built-in ones
+                self._custom_nns[name].enable_auto_vibrato()
         return self._custom_nns[name]
 
     def resolve_behavior(self, behavior, timbre_voice=None, instrument_name=None):
@@ -571,6 +738,8 @@ class NeuralTake:
                     "midi": int(nt["midi"]),
                     "vel": int(nt.get("vel", 100)),
                     "art": ART_MAP.get(str(nt.get("art", "")), 0),
+                    "legato": nt.get("legato") is True or str(nt.get("art", "")) == "legato",
+                    "straight": str(nt.get("art", "")) == "straight",  # plain, and not left to the library (desktop app)
                 }
             )
         if cur:
@@ -618,8 +787,24 @@ class NeuralTake:
         tail_s=0.5,
         grid_lock=False,
         preserve_vibrato_rate=False,
+        target_lufs=None,
+        legato_dip=None,
+        release_s=0.0,
+        noise_lowcut=0.0,
     ):
         """[{midi,start,len,vel,art}] -> (float32 audio, sr). Empty input returns 0.1 s of silence.
+
+        target_lufs: level the result to this integrated loudness with the peak capped at 0.9 (neural/loudness.py).
+        None (default) normalizes the peak to 0.9.
+        legato_dip: loudness notch (z units) at a note change into a note marked legato (art "legato" or legato=True).
+                    None (default) leaves every note change on the rule, which dips all of them alike (about 1.3 z).
+                    0.5 gives a 3 to 4 dB dip on the built-in decoders, the 10th percentile of the dips measured in
+                    the URMP violin library. Needs grid_lock; without it the value is ignored.
+        noise_lowcut: DDSP timbres only. 0 (default) is the paper behavior. A ratio r > 0 removes the model's noise below
+                    r times the played pitch (see UI_NOISE_LOWCUT).
+        release_s: DDSP timbres only. Hold the last control frame for this long after each phrase and fade it out by
+                    60 dB, so a phrase ends with a short release, not a cut. 0 (default) is the paper behavior.
+                    Spectral timbres already release inside render_control.
 
         instrument: timbre (which DDSP model sounds).
         behavior:   which trajectory library supplies micro-dynamics and the envelope; defaults to instrument.
@@ -644,12 +829,16 @@ class NeuralTake:
         """
         import torch
 
+        from neural.ddsp import HOP
         from neural.perform import control_from_behavior
         from neural.postfx import apply_reverb, apply_tilt
 
         if not notes:
             return np.zeros(int(0.1 * self.sr), np.float32), self.sr
         notes = self._monophonize(notes)
+        beh_name = behavior if isinstance(behavior, str) and behavior else (instrument if isinstance(instrument, str) else None)
+        if self.ui_timbres and beh_name in UI_FIXED_PITCH_BEHAVIORS:
+            notes = [dict(n, art="plain") if str(n.get("art", "")) == "vibrato" else n for n in notes]
         # Timbre decoder: a built-in name uses DDSP. An object with render_control (runtime.engine.Engine, a captured
         # spectral timbre) uses additive synthesis through the same (f0, loudness) interface. Both share the behavior logic below.
         l0 = hasattr(instrument, "render_control")
@@ -670,7 +859,10 @@ class NeuralTake:
 
         rendered = []
         for ph in self._phrases(notes):
-            score = [{"midi": p["midi"], "dur": p["dur"], "art": p["art"]} for p in ph]
+            score = [{"midi": p["midi"], "dur": p["dur"], "art": p["art"], "straight": p.get("straight", False)} for p in ph]
+            conn = None
+            if legato_dip is not None and grid_lock and any(p.get("legato") for p in ph[1:]):
+                conn = [float(legato_dip) if p.get("legato") else float("nan") for p in ph[1:]]
             ctl = control_from_behavior(
                 score,
                 behav_nn,
@@ -686,8 +878,15 @@ class NeuralTake:
                 extra_dims=l0,
                 grid_lock=bool(grid_lock),
                 preserve_vibrato_rate=bool(preserve_vibrato_rate),
+                connection=conn,
+                attack_s=UI_BEHAVIOR_ATTACK_S.get(beh_name) if self.ui_timbres else None,
+                sustain_anchor=self.ui_timbres,  # desktop app: the held part of every note is in tune
             )
             f0, loud = ctl[0], ctl[1]
+            rel = 0 if l0 else int(round(float(release_s) * self.sr / HOP))
+            if rel > 0:
+                f0 = torch.cat([f0, f0[:, -1:].expand(-1, rel, -1)], dim=1)
+                loud = torch.cat([loud, loud[:, -1:].expand(-1, rel, -1)], dim=1)
             if l0:
                 # note starts within the phrase in control-stream time: cumulative durations, minus the crossfade
                 # overlap unless grid_lock
@@ -714,11 +913,15 @@ class NeuralTake:
                             loud.to(self.device),
                             noise_gain=noise_gain,
                             noise_gate_db=noise_gate_db,
+                            noise_lowcut=float(noise_lowcut) or None,
+                            harm_max=ui_harm_max(instrument, self.sr) if self.ui_timbres else None,
                         )
                         .cpu()
                         .numpy()[0]
                     )
             y = y.astype(np.float64) * min(1.0, np.mean([p["vel"] for p in ph]) / 110.0)
+            if rel > 0:
+                _fade_release(y, rel, HOP)
             fade = max(1, int(EDGE_FADE_S * sr))
             y[:fade] *= np.linspace(0, 1, fade)
             y[-fade:] *= np.linspace(1, 0, fade)
@@ -733,6 +936,10 @@ class NeuralTake:
         fx = postfx or {}
         out = apply_tilt(out, sr, fx.get("brightness", 0.5))
         out = apply_reverb(out, sr, fx.get("reverb", 0.0))
+        if target_lufs is not None:
+            from neural.loudness import level
+
+            return level(out, sr, float(target_lufs)), sr
         peak = np.max(np.abs(out)) + 1e-9
         return (out / peak * 0.9).astype(np.float32), sr
 

@@ -11,6 +11,7 @@ Run:  python ui/app_web.py
 from __future__ import annotations
 
 import sys
+import threading
 from pathlib import Path
 
 import webview
@@ -19,6 +20,9 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent))  # when run as a script, put the repo root on the path so ui/, runtime/ etc. import
 UI_HTML = ROOT / "web" / "quill.dc.html"  # main window page; needs support.js in the same directory
 CAPTURE_HTML = ROOT / "web" / "capture.html"  # standalone capture window
+
+
+_BEH_ANNOUNCE_LOCK = threading.Lock()
 
 
 class Api:
@@ -372,9 +376,11 @@ class Api:
             import math
 
             nm = json.dumps(r.get("disp") or r.get("name") or "Capture")
+            # the name field belongs to "+ Save": a built-in timbre's stand-in cannot be saved, so it gets no name there
+            field = '""' if r.get("proxy") else nm
             js = (
                 f"var e=document.getElementById('quillToneName'); if(e) e.textContent={nm};"
-                f"var i=document.getElementById('quillToneInput'); if(i) i.value={nm};"
+                f"var i=document.getElementById('quillToneInput'); if(i) i.value={field};"
             )
             f0 = r.get("f0")
             if f0:
@@ -527,6 +533,19 @@ class Api:
             # saved from the capture window: the main window's pair follows the new tone
             self._refresh_main(f"window.quillTimbreSaved&&window.quillTimbreSaved({json.dumps(str(r.get('name')))},{json.dumps(bool((r.get('behavior') or {}).get('state') == 'extracting'))})")
             self._beh_announced = False
+            if (r.get("behavior") or {}).get("state") == "extracting":
+                # The capture page polls behavior_status, and that poll is what tells the main window about the new
+                # library. Closing the capture window during the extraction stopped the poll, so the library was
+                # written to disk but never appeared in BEHAVIOR. Watch the job from here as well.
+                import time
+
+                def _watch():
+                    for _ in range(480):  # extract_style is capped at 180 s
+                        time.sleep(0.5)
+                        if self.behavior_status().get("state") != "extracting":
+                            return
+
+                threading.Thread(target=_watch, daemon=True, name="behavior-announce").start()
         return r
 
     def behavior_status(self):
@@ -534,10 +553,14 @@ class Api:
         if not self.bridge:
             return {"state": "idle"}
         d = self.bridge.behavior_status()
-        if d.get("state") == "done" and not getattr(self, "_beh_announced", False):
+        if d.get("state") != "done":
+            return d
+        with _BEH_ANNOUNCE_LOCK:  # the capture page and the watcher thread both call this; announce once
+            first = not getattr(self, "_beh_announced", False)
+            self._beh_announced = True
+        if first:
             import json
 
-            self._beh_announced = True
             res = d.get("result") or {}
             n = int(res.get("n_notes", 0) or 0) if res.get("ok") else 0
             self._refresh_main("window.quillBehaviorsChanged&&window.quillBehaviorsChanged()")
@@ -571,6 +594,14 @@ class Api:
             return {"ok": False}
         r = self.bridge.load_tone(name)
         self._push_tone_name(r, captured=False)  # sync name, preset and SOURCE f0; not a new capture
+        return r
+
+    def load_timbre_proxy(self, instrument):
+        """Keys follow a render-only (DDSP) timbre through its live stand-in."""
+        if not self.bridge:
+            return {"ok": False}
+        r = self.bridge.load_timbre_proxy(instrument)
+        self._push_tone_name(r, captured=False)
         return r
 
     def delete_tone(self, name):

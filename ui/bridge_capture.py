@@ -292,7 +292,7 @@ class BridgeCaptureMixin:
         inst.noise_level = nl
         meta2["noise_level"] = nl
         self.params["noise"] = nl
-        self.engine.set_instrument(inst)
+        self._swap_instrument(inst, snap)
         idx = np.arange(1, len(Hs) + 1)
         centroid = float((idx * Hs).sum() / (Hs.sum() + 1e-9))
         adj = (
@@ -302,7 +302,6 @@ class BridgeCaptureMixin:
             if centroid > 8
             else ("Warm" if centroid > 4 else "Mellow")
         )
-        self._last_snap = snap
         self._last_centroid = centroid
         take_s = round(len(y) / sr, 1)
         win_used = bool((snap.get("meta", {}) or {}).get("window_found"))
@@ -465,6 +464,10 @@ class BridgeCaptureMixin:
 
         if self._last_snap is None:
             return {"ok": False, "msg": "Capture a tone first"}
+        if (self._last_snap.get("meta", {}) or {}).get("proxy_of"):
+            # the engine holds the live stand-in of a built-in or baked timbre: saving it would only copy a built-in
+            # into the user's list under a second name
+            return {"ok": False, "msg": "This is a built-in timbre. Capture a sound to save your own."}
         safe = self._safe_name(name)
         snap = dict(self._last_snap)
         meta = dict(snap.get("meta", {}) or {})
@@ -510,16 +513,22 @@ class BridgeCaptureMixin:
 
     def load_tone(self, name):
         """Load a tone from the library and hot-swap it."""
-        import numpy as np
-
         from snapshot import load_snapshot
-        from synth.instrument import build_instrument
-
 
         path = self._default_path if name == "__default__" else self._tone_path(name)
         if path is None or not Path(path).exists():
             return {"ok": False, "msg": "Tone not found"}
         snap = load_snapshot(str(path))
+        meta = snap.get("meta", {}) or {}
+        disp = "Synth Pad" if name == "__default__" else meta.get("disp", name)
+        return self._apply_snapshot(snap, name, disp)
+
+    def _apply_snapshot(self, snap, name, disp):
+        """Build the live instrument from a snapshot and hot-swap it into the real-time engine."""
+        import numpy as np
+
+        from synth.instrument import build_instrument
+
         meta = snap.get("meta", {}) or {}
         tex = bool(meta.get("texture"))
         inst = build_instrument(
@@ -530,9 +539,7 @@ class BridgeCaptureMixin:
         nl = 0.6 if tex else float(meta.get("noise_level") or self._auto_noise_level(Hs))
         inst.noise_level = nl
         self.params["noise"] = nl
-        self.engine.set_instrument(inst)
-        self._last_snap = snap
-        disp = "Synth Pad" if name == "__default__" else meta.get("disp", name)
+        self._swap_instrument(inst, snap)
         idx = np.arange(1, len(Hs) + 1)
         self._last_centroid = float((idx * Hs).sum() / (Hs.sum() + 1e-9))
         return {
@@ -543,6 +550,139 @@ class BridgeCaptureMixin:
             "harm": [float(x) for x in (Hs / (Hs.max() + 1e-9))[:24]],
             "noise": nl,
         }
+
+    # ---- live stand-in for render-only (DDSP) timbres ----
+    def _ddsp_ckpt(self, instrument):
+        """Checkpoint path of a built-in or baked DDSP timbre, or None when the name is unknown."""
+        from neural.neural_take import USER_DDSP_DIR, available_instruments, timbre_ckpt, user_ddsp_instruments
+
+        key = str(instrument or "")
+        if key in available_instruments():
+            return Path(timbre_ckpt(key, ui=True))  # the checkpoint the piano roll renders with
+        if key in user_ddsp_instruments():
+            return USER_DDSP_DIR / f"{key[5:]}.pt"
+        return None
+
+    PROXY_VERSION = 5  # 2: pitch map; 3: noise from the model's low-cut noise branch; 4: no residual attack grain; 5: trained harmonics only
+    _PROXY_MIDI = tuple(range(36, 98, 2))  # sampled pitches: C2 to C7 in whole tones
+    _PROXY_LOUD_Z = 0.2  # loudness (z units) the model is sampled at: the median of the control stream in app renders
+    _PROXY_NOISE_KNOB = 0.2  # Air / Noise setting at which the stand-in has the model's own noise level
+
+    def _ddsp_pitch_map(self, key):
+        """Sample a DDSP timbre's decoder at steady pitches: {"f0": [P], "H": [P,K], "noise": [P]}.
+
+        H is the harmonic amplitude vector the model produces for a held note at each pitch (harmonics above its Nyquist
+        are zero, as in its own synthesis). noise is the RMS of its noise branch over the RMS of its harmonics, at the
+        noise gain and low cut the piano roll renders with. "noise_spec" is the branch's band magnitudes at A4 with
+        their frequencies ("noise_hz"), for the stand-in's noise color."""
+        import numpy as np
+        import torch
+
+        from neural.neural_take import UI_NOISE_LOWCUT, ui_harm_max
+
+        model = self._neural().voice(key).model
+        dev = next(model.parameters()).device
+        f0 = 440.0 * 2.0 ** ((np.asarray(self._PROXY_MIDI, np.float64) - 69.0) / 12.0)
+        T = 400  # 1.6 s at 250 frames/s: the recurrent decoder has settled well before the frames that are read
+        with torch.no_grad():
+            f = torch.tensor(f0, dtype=torch.float32, device=dev).view(-1, 1, 1).expand(-1, T, 1).contiguous()
+            z = torch.full_like(f, float(self._PROXY_LOUD_Z))
+            amp, dist, nmag = model.dec(f, z)
+            dist = dist / (dist.sum(-1, keepdim=True) + 1e-7)
+            dist = dist * (f * model.harm.k < model.harm.sr / 2).float()
+            hm = ui_harm_max(key, model.harm.sr)
+            if hm:
+                dist = dist * (model.harm.k <= float(hm)).float()  # trained harmonics only, as the piano roll renders
+            H = (amp * dist)[:, -100:].median(dim=1).values.cpu().numpy().astype(np.float64)  # [P,K]
+            nmag = nmag * model.noise_lowcut_gain(f, UI_NOISE_LOWCUT)  # as the piano roll renders it
+            torch.manual_seed(0)
+            nz = model.noise(nmag)[:, -(T // 2) * model.harm.hop :]
+            n_rms = nz.pow(2).mean(dim=1).sqrt().cpu().numpy().astype(np.float64) * 0.6  # NeuralTake.render's noise_gain
+            i_ref = int(np.argmin(np.abs(f0 - 440.0)))
+            spec = nmag[i_ref, -100:].median(dim=0).values.cpu().numpy().astype(np.float64)
+        h_rms = np.sqrt((H**2).sum(axis=1) / 2.0)
+        return {
+            "f0": f0,
+            "H": H,
+            "noise": n_rms / np.maximum(h_rms, 1e-9),
+            "noise_spec": spec,
+            "noise_hz": np.linspace(0.0, model.harm.sr / 2.0, len(spec)),
+        }
+
+    def load_timbre_proxy(self, instrument):
+        """Make the keys play a render-only timbre.
+
+        A DDSP timbre has no real-time voice: the piano roll renders it offline. For live playing, one held note is
+        rendered with the DDSP model and analyzed like a capture (attack, noise color, sustain motion), and the model's
+        decoder is sampled at steady pitches from C2 to C7 for the harmonic amplitudes and noise level at each pitch
+        (the pitch map). Both go into the real-time engine, so a key plays the spectrum the piano roll would render at
+        that pitch. The snapshot is cached in the user tone folder as "_proxy_<name>.npz" (underscore files stay out of
+        the tone list) and rebuilt when the checkpoint is newer or a different file. The piano roll still renders the model itself."""
+        import warnings
+
+        from snapshot import load_snapshot, save_snapshot
+
+        from .bridge import USER_TONES
+
+        key = str(instrument or "")
+        ckpt = self._ddsp_ckpt(key)
+        if ckpt is None:
+            return {"ok": False, "msg": f"Unknown timbre {key!r}"}
+        disp = key[5:] if key.startswith("ddsp:") else {"glass": "Wine glass"}.get(key, key.capitalize())
+        path = USER_TONES / f"_proxy_{self._safe_name(key.replace(':', '_'), 'ddsp')}.npz"
+        try:
+            if path.exists() and path.stat().st_mtime >= ckpt.stat().st_mtime:
+                cached = load_snapshot(str(path))
+                cm = cached.get("meta", {}) or {}
+                if cm.get("proxy_ckpt") == ckpt.name and cm.get("proxy_version") == self.PROXY_VERSION:  # made from this checkpoint
+                    return dict(self._apply_snapshot(cached, key, disp), proxy=True)
+            import librosa
+            import numpy as np
+
+            from analysis.timbre import analyze_timbre
+
+            held = [{"midi": 69, "start": 0.0, "len": 3.0, "vel": 100, "art": "pluck"}]
+            y, sr = self._render_neural(held, key, {"behavior": None, "traj_gain": 0.0})  # flat pitch: a steady note to analyze
+            y = np.asarray(y, np.float32)
+            if sr != 44100:
+                y = librosa.resample(y, orig_sr=sr, target_sr=44100)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                snap = analyze_timbre(y, sr=44100, name=key, denoise=False, window="auto", cross_check=False)
+            if not (np.isfinite(snap.get("f0_ref", 0)) and snap["f0_ref"] > 0):
+                return {"ok": False, "msg": f"No stable pitch in the {disp} render"}
+            meta = dict(snap.get("meta", {}) or {})
+            meta.update({"disp": disp, "proxy_of": key, "proxy_ckpt": ckpt.name, "proxy_version": self.PROXY_VERSION})
+            snap["meta"] = meta
+            pm = self._ddsp_pitch_map(key)
+            snap["pitch_map"] = {k: pm[k] for k in ("f0", "H", "noise")}
+            # Noise color from the model's own noise branch (constant in time), not from the analysis residual of the
+            # rendered note: the residual also holds whatever the harmonic fit left over and comes out hissy.
+            snap["attack_res"] = np.zeros(0, np.float32)  # the residual "attack grain" of a rendered note is not an attack
+            centers = snap.get("noise_centers_hz")
+            if centers is not None and float(np.max(pm["noise_spec"])) > 0:
+                col = np.interp(np.asarray(centers, np.float64), pm["noise_hz"], pm["noise_spec"], right=0.0)
+                snap["N_env"] = col[:, None].astype(np.float32)
+            # Noise level from the model. The analyzed noise envelope has no fixed scale against the balanced harmonics,
+            # so rescale it: at the Air / Noise setting _PROXY_NOISE_KNOB the engine's noise-to-harmonic ratio (noise
+            # table RMS times the level, over the harmonic RMS) equals the model's at the reference pitch. The pitch
+            # map scales it for other pitches.
+            from synth.instrument import build_instrument
+
+            probe = self._balance(build_instrument(snap, noise_level=0.02, pick=float(self.params.get("pick", 0.5))))
+            ratio_ref = float(np.interp(np.log2(snap["f0_ref"]), np.log2(pm["f0"]), pm["noise"]))
+            h_rms = float(np.sqrt((np.asarray(probe.H_steady, np.float64) ** 2).sum() / 2.0))
+            t_rms = float(np.sqrt(np.mean(np.asarray(probe.noise_table, np.float64) ** 2)))
+            if t_rms > 0 and ratio_ref > 0:
+                snap["N_env"] = np.asarray(snap["N_env"], np.float64) * (ratio_ref * h_rms / (t_rms * self._PROXY_NOISE_KNOB))
+                meta["noise_level"] = self._PROXY_NOISE_KNOB
+            res = self._apply_snapshot(snap, key, disp)
+            meta["noise_level"] = res["noise"]  # the level in use, so later loads match
+            USER_TONES.mkdir(parents=True, exist_ok=True)
+            save_snapshot(str(path), snap)
+            return dict(res, proxy=True)
+        except Exception as e:
+            return {"ok": False, "msg": str(e)[:80]}
 
     def rename_tone(self, name, new_name):
         from snapshot import load_snapshot, save_snapshot

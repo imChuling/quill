@@ -92,4 +92,8 @@ def test_idempotent_audio_is_finite(client):
     import soundfile as sf
 
     y, sr = sf.read(io.BytesIO(client.get(f"/takes/{tid}/audio.wav").content))
-    assert sr == 16000 and np.isfinite(y).all() and np.max(np.abs(y)) > 0.3
+    from neural.loudness import PEAK_CEILING, TARGET_LUFS, integrated_lufs
+
+    assert sr == 16000 and np.isfinite(y).all()
+    # every UI render is leveled to one loudness with its peak under the ceiling
+    assert integrated_lufs(y, sr) == pytest.approx(TARGET_LUFS, abs=0.5) and np.max(np.abs(y)) <= PEAK_CEILING + 1e-3

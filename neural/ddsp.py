@@ -57,12 +57,18 @@ class HarmonicSynth(nn.Module):
 
     CHUNK = 32768  # sample-level chunking: peak memory ≈ CHUNK×K×4B×3, independent of phrase length
 
-    def forward(self, f0, total_amp, harm_dist):
+    def forward(self, f0, total_amp, harm_dist, harm_max=None):
         # f0, total_amp: [B,T,1]  harm_dist: [B,T,K]
+        # harm_max: None (paper behavior) or the highest harmonic number to sound. A harmonic number that was above
+        # Nyquist for every training note was never trained (its output is whatever the last layer happens to give),
+        # and below the trained pitch range those harmonics fall under Nyquist and are heard. Masked here, after the
+        # normalization, exactly as the Nyquist mask removed them during training.
         n = f0.shape[1] * self.hop
         dist = harm_dist / (harm_dist.sum(-1, keepdim=True) + 1e-7)
         freqs = f0 * self.k  # [B,T,K] harmonic frequencies
         dist = dist * (freqs < self.sr / 2).float()  # anti-aliasing: zero harmonics above Nyquist
+        if harm_max:
+            dist = dist * (self.k <= float(harm_max)).float()
         amps_f = total_amp * dist  # [B,T,K] frame level; upsampled per chunk, never materialized in full
         f0_up = _upsample(f0, n)  # [B,n,1]
         phase = torch.cumsum(2 * np.pi * f0_up / self.sr, dim=1)  # [B,n,1] phase continuous over the full length
@@ -203,8 +209,22 @@ class DDSP(nn.Module):
         self.harm = HarmonicSynth(n_harm, sr, hop)
         self.noise = FilteredNoise(n_noise, hop, sr)
 
-    def forward(self, f0, loud, noise_gain=1.0, noise_gate_db=-1.5):
+    def noise_lowcut_gain(self, f0, ratio):
+        """Per-band gain [B,T,N] that removes the noise branch below the played pitch: 0 up to half of ratio·f0, rising
+        linearly to 1 at ratio·f0. The noise bands are the STFT bins of the noise filter, spaced sr/(2(N-1)) apart."""
+        n = self.dec.n_noise
+        centers = torch.linspace(0.0, self.harm.sr / 2.0, n, device=f0.device).view(1, 1, n)
+        edge = float(ratio) * f0  # [B,T,1]
+        return ((centers - 0.5 * edge) / (0.5 * edge).clamp(min=1e-6)).clamp(0.0, 1.0)
+
+    def forward(self, f0, loud, noise_gain=1.0, noise_gate_db=-1.5, noise_lowcut=None, harm_max=None):
+        """noise_lowcut: None or 0 (default, paper behavior) leaves the noise branch as trained. A ratio r > 0 removes
+        its bands below r·f0 (see noise_lowcut_gain). The trained noise branches put most of their energy into the
+        lowest band (0 to about 120 Hz), below any note these instruments play.
+        harm_max: None (default, paper behavior) or the highest trained harmonic number (see HarmonicSynth.forward)."""
         amp, dist, nmag = self.dec(f0, loud)
+        if noise_lowcut:
+            nmag = nmag * self.noise_lowcut_gain(f0, noise_lowcut)
         noise = self.noise(nmag)
         if noise_gate_db is not None:
             gate = torch.sigmoid((loud.squeeze(-1) - noise_gate_db) * 10.0)  # [B,T]
@@ -212,7 +232,7 @@ class DDSP(nn.Module):
                 gate.unsqueeze(1), size=noise.shape[1], mode="linear", align_corners=False
             ).squeeze(1)
             noise = noise * gate
-        y = self.harm(f0, amp, dist) + noise_gain * noise
+        y = self.harm(f0, amp, dist, harm_max=harm_max) + noise_gain * noise
         return y
 
 

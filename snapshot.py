@@ -104,6 +104,11 @@ def save_snapshot(path, snap: dict) -> Path:
         "meta_json": np.array(json.dumps(snap.get("meta", {}), ensure_ascii=False)),
         "vibrato_json": np.array(json.dumps(snap.get("vibrato"))),
     }
+    pm = snap.get("pitch_map")
+    if pm is not None:  # optional: harmonic amplitudes sampled across pitch (see synth/instrument.py)
+        arrays["pitch_map_f0"] = np.asarray(pm["f0"], dtype=np.float64)
+        arrays["pitch_map_H"] = np.asarray(pm["H"], dtype=np.float32)
+        arrays["pitch_map_noise"] = np.asarray(pm.get("noise", np.ones(len(pm["f0"]))), dtype=np.float32)
     np.savez(path, **arrays)
     if path.suffix != ".npz":  # np.savez appends .npz automatically
         path = path.with_suffix(".npz")
@@ -153,4 +158,11 @@ def load_snapshot(path) -> dict:
         "noise_centers_hz": noise_centers_hz,
         "meta": meta,
     }
+    if "pitch_map_f0" in keys and "pitch_map_H" in keys:
+        f0s = np.asarray(data["pitch_map_f0"], dtype=np.float64)
+        snap["pitch_map"] = {
+            "f0": f0s,
+            "H": np.asarray(data["pitch_map_H"], dtype=np.float32),
+            "noise": np.asarray(get("pitch_map_noise", np.ones(len(f0s))), dtype=np.float32),
+        }
     return snap

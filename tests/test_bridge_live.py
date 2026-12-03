@@ -53,8 +53,12 @@ def test_knobs_reach_engine(b):
 
     b.set_param("brightness", 1.0)
     assert pytest.approx(6.0) == V._P.tone_tilt
+    b.set_param("artint", 1.0)
+    assert b._live_gain == pytest.approx(2.0)  # with a behavior library the knob is the trajectory strength
+    b.set_param("artint", 0.0)
+    assert b._live_gain == pytest.approx(0.3)
     b.set_param("artint", 0.5)
-    assert pytest.approx(V._SLIDE_FEEL_BASE[0]) == V._P.slide_noise
+    assert pytest.approx(V._SLIDE_FEEL_BASE[0]) == V._P.slide_noise and b._live_gain == pytest.approx(1.0)
     b.set_param("brightness", 0.5)
     _drain(b)
 
@@ -215,12 +219,13 @@ def test_external_cc1_updates_engine_and_recorded_behavior(monkeypatch):
         midi._on_message(Message("control_change", control=1, value=depth))
         midi._on_message(Message("note_on", note=pitch, velocity=90))
         midi._on_message(Message("note_off", note=pitch))
+        midi.queue.flush()  # the router handles events on its own thread
         events = _drain(b)
         assert events[0].kind == "vibrato"
         b.engine._apply_event(events[0])
         assert b.engine._vib_st == depth / 127
     assert [n["art"] for n in b.record_stop()] == ["vibrato", "pluck"]
-    assert not midi.error_flag
+    assert not midi.error_flag and not midi.queue.error_flag
 
 
 @needs_ckpt
@@ -377,3 +382,205 @@ def test_live_hold_continues_measured_cycle_across_handoff():
     for lo, hi in [(0.20, end), (end + 0.1, 2.2)]:
         peaks, _ = find_peaks(hz[round(lo * sr):round(hi * sr)], prominence=1.5)
         assert len(peaks) >= 3 and abs(sr / np.median(np.diff(peaks)) - 6) < 0.6
+
+
+@needs_ckpt
+def test_ddsp_timbre_gets_a_live_stand_in(tmp_path, monkeypatch):
+    """Picking a render-only timbre puts a harmonic-plus-noise snapshot of it into the real-time engine."""
+    import ui.bridge as desktop
+
+    monkeypatch.setattr(desktop, "USER_TONES", tmp_path)
+    bridge = QuillBridge()
+    assert not bridge.load_timbre_proxy("nope")["ok"]
+    r = bridge.load_timbre_proxy("trumpet")
+    assert r["ok"] and r["proxy"] and r["disp"] == "Trumpet" and abs(r["f0"] - 440.0) < 5.0
+    cache = tmp_path / "_proxy_trumpet.npz"
+    assert cache.exists()
+    assert [t["name"] for t in bridge.list_tones()] == ["__default__"]  # the stand-in stays out of the tone list
+    y = bridge.engine.render_offline([(0.0, "on", 69, 100, 0.0, -1), (0.6, "off", 69, 0, 0.0, -1)], 1.0)
+    assert np.max(np.abs(y)) > 0.05  # the keys play it
+    stamp = cache.stat().st_mtime_ns
+    assert bridge.load_timbre_proxy("trumpet")["ok"] and cache.stat().st_mtime_ns == stamp  # second load: cache
+
+
+def test_pitch_map_replaces_the_envelope_guess(tmp_path):
+    """An instrument with a pitch map plays the sampled harmonics at each pitch, level included, survives a snapshot
+    round trip and stays in step with level balancing."""
+    from snapshot import load_snapshot, save_snapshot
+    from synth.instrument import build_instrument
+
+    b = QuillBridge()
+    b.set_param("brightness", 0.5)  # neutral tilt (module state)
+    snap = dict(load_snapshot(str(b._default_path)))
+    K = np.asarray(snap["H_env"]).shape[0]
+    f0s = np.array([110.0, 220.0, 440.0, 880.0])
+    H = np.zeros((4, K))
+    H[0, :3] = [0.2, 1.0, 0.1]  # at 110 Hz the second harmonic dominates
+    H[1, :3] = [0.6, 0.6, 0.1]
+    H[2, :3] = [1.0, 0.2, 0.1]
+    H[3, :3] = [0.5, 0.05, 0.0]  # at 880 Hz the tone is half as strong and nearly a sine
+    snap["pitch_map"] = {"f0": f0s, "H": H, "noise": np.array([4.0, 2.0, 1.0, 0.5])}
+    path = save_snapshot(str(tmp_path / "pm"), snap)
+    back = load_snapshot(str(path))
+    assert np.allclose(back["pitch_map"]["H"], H) and np.allclose(back["pitch_map"]["f0"], f0s)
+    inst = build_instrument(back, noise_level=0.0)
+    ref = float(np.sqrt((np.asarray(inst.H_steady, float) ** 2).sum()))
+    row = np.array([np.interp(np.log2(inst.f0_ref), np.log2(f0s), inst.pitch_map_H[:, k]) for k in range(K)])
+    assert abs(np.sqrt((row**2).sum()) - ref) < 1e-6 * ref  # rows are on the H_steady scale at f0_ref
+    assert abs(inst.noise_mul_at(inst.f0_ref) - 1.0) < 1e-9 and inst.noise_mul_at(110.0) > inst.noise_mul_at(880.0)
+    before = inst.pitch_map_H.copy()
+    g = b._ref_energy / ref
+    b._balance(inst)
+    assert np.allclose(inst.pitch_map_H, before * g)
+    b.engine.set_instrument(inst)
+
+    def partials(midi):
+        f0 = 440.0 * 2 ** ((midi - 69) / 12)
+        y = np.asarray(b.engine.render_offline([(0.0, "on", midi, 100, 0.0, -1), (1.0, "off", midi, 0, 0.0, -1)], 1.0), float)
+        seg = y[int(0.4 * b.engine.sr) : int(0.9 * b.engine.sr)]
+        spec = np.abs(np.fft.rfft(seg * np.hanning(len(seg))))
+        fr = np.fft.rfftfreq(len(seg), 1 / b.engine.sr)
+        return [np.sqrt((spec[(fr > k * f0 * 0.97) & (fr < k * f0 * 1.03)] ** 2).sum()) for k in (1, 2)]
+
+    lo, hi = partials(45), partials(81)  # 110 Hz and 880 Hz
+    assert lo[1] > 3.0 * lo[0]  # second harmonic dominates at the bottom, as sampled
+    assert hi[0] > 5.0 * hi[1]  # nearly a sine at the top
+
+
+@needs_ckpt
+def test_ddsp_stand_in_follows_the_model_across_pitch(tmp_path, monkeypatch):
+    """The live stand-in of a DDSP timbre carries the model's harmonics at each pitch: a low key and a high key both
+    show the spectrum the model's decoder gives there, and the noise level is the model's."""
+    import ui.bridge as desktop
+
+    monkeypatch.setattr(desktop, "USER_TONES", tmp_path)
+    bridge = QuillBridge()
+    bridge.set_param("brightness", 0.5)  # neutral tilt: the tilt is module state and other tests move it
+    assert bridge.load_timbre_proxy("violin")["ok"]
+    inst = bridge.engine.instrument
+    assert inst.pitch_map_H is not None and inst.pitch_map_H.shape[0] == len(bridge._PROXY_MIDI)
+    pm = bridge._ddsp_pitch_map("violin")
+    for midi in (54, 84):  # two of the sampled pitches
+        f0 = 440.0 * 2 ** ((midi - 69) / 12)
+        want = pm["H"][list(bridge._PROXY_MIDI).index(midi)]
+        # velocity 100 is the stand-in's neutral point (no velocity tilt), the velocity the piano roll renders at
+        y = np.asarray(bridge.engine.render_offline([(0.0, "on", midi, 100, 0.0, -1), (1.2, "off", midi, 0, 0.0, -1)], 1.2), float)
+        seg = y[int(0.5 * bridge.engine.sr) : int(1.1 * bridge.engine.sr)]
+        spec = np.abs(np.fft.rfft(seg * np.hanning(len(seg))))
+        fr = np.fft.rfftfreq(len(seg), 1 / bridge.engine.sr)
+        # band energy, not the peak bin: the engine's pitch humanization spreads the upper partials over several bins
+        got = np.array([np.sqrt((spec[(fr > k * f0 * 0.97) & (fr < k * f0 * 1.03)] ** 2).sum()) for k in range(1, 7)])
+        a, c = 20 * np.log10(got / got.max() + 1e-6), 20 * np.log10(want[:6] / want[:6].max() + 1e-6)
+        strong = c > -20  # compare the partials that matter
+        assert np.max(np.abs(a[strong] - c[strong])) < 4.0, (midi, a.round(1), c.round(1))
+    h_rms = float(np.sqrt((np.asarray(inst.H_steady, float) ** 2).sum() / 2))
+    t_rms = float(np.sqrt(np.mean(np.asarray(inst.noise_table, float) ** 2)))
+    ratio = float(np.interp(np.log2(440.0), np.log2(pm["f0"]), pm["noise"]))
+    assert abs(20 * np.log10(inst.noise_level * t_rms / h_rms) - 20 * np.log10(ratio)) < 1.0
+    cached = QuillBridge()
+    assert cached.load_timbre_proxy("violin")["ok"] and cached.engine.instrument.pitch_map_H is not None  # cache keeps the map
+
+
+def test_live_glass_behavior_never_labels_vibrato(b):
+    """With the glass behavior a live note is plain however far the vibrato knob is up; other libraries follow the knob."""
+    b._live_vib = 0.8
+    b._live_behavior = "glass"
+    assert b._live_art_label("pluck", -1) == 0
+    assert b._live_art_label("slide", 60) == 2
+    b._live_behavior = "violin"
+    assert b._live_art_label("pluck", -1) == 1
+    b._live_behavior = None
+    b._live_vib = None
+
+
+def test_pending_pick_rebuild_does_not_replace_a_newly_loaded_timbre(tmp_path, monkeypatch):
+    """Session restore sets the knobs, then loads the timbre. The debounced rebuild a Pick change starts must not
+    land on top of the timbre loaded after it (it used to leave the default tone in the engine)."""
+    import threading
+
+    from snapshot import load_snapshot, save_snapshot
+
+    import ui.bridge as desktop
+
+    b = QuillBridge()
+    monkeypatch.setattr(desktop, "USER_TONES", tmp_path)  # the mixins read the tone folder from ui.bridge
+    snap = dict(load_snapshot(str(b._default_path)))
+    snap["f0_ref"] = 330.0  # recognizably not the default tone
+    save_snapshot(str(tmp_path / "mine"), snap)
+
+    from synth import instrument as instrument_mod
+
+    real_build = instrument_mod.build_instrument
+    started, release = threading.Event(), threading.Event()
+
+    def slow_build(s, *a, **k):  # hold the timer thread's build until the new timbre has been loaded
+        if threading.current_thread() is not threading.main_thread():
+            started.set()
+            release.wait(5.0)
+        return real_build(s, *a, **k)
+
+    monkeypatch.setattr(instrument_mod, "build_instrument", slow_build)
+    b.set_param("pick", 0.7)  # schedules the rebuild from the snapshot current at that moment (the default)
+    assert started.wait(5.0)
+    assert b.load_tone("mine")["ok"]
+    release.set()
+    b._rebuild_timer.join(5.0)
+    assert abs(b.engine.instrument.f0_ref - 330.0) < 1e-6  # the loaded timbre is still the one in the engine
+    b.set_param("pick", 0.3)  # a later Pick change rebuilds the loaded timbre, not the default
+    release.set()
+    b._rebuild_timer.join(5.0)
+    assert abs(b.engine.instrument.f0_ref - 330.0) < 1e-6
+
+
+@needs_ckpt
+def test_live_violin_press_vibrates_and_trumpet_and_glass_hold_steady():
+    """A key press is queried as a note inside a phrase. With the violin behavior even a short press carries vibrato
+    at every pitch; the trumpet and glass behaviors hold the pitch."""
+    b = QuillBridge()
+    b.set_param("vibdepth", 0.3)
+
+    def stats(beh):
+        assert b.set_live_behavior(beh, wait=True)["ok"]
+        shares, pps = [], []
+        for midi in range(55, 88, 4):
+            b._live_dur = 0.5
+            f0 = np.asarray(b._live_ctl(midi, 100, "pluck", -1)[0])
+            c = 1200 * np.log2(f0 / (440.0 * 2 ** ((midi - 69) / 12)))
+            c = c[int(0.2 * len(c)) : int(0.95 * len(c))]
+            x = np.linspace(-1, 1, len(c))
+            r = c - np.polyval(np.polyfit(x, c, 2), x)
+            spec = np.abs(np.fft.rfft(r * np.hanning(len(r)), 4096)) ** 2
+            fr = np.fft.rfftfreq(4096, 1 / 250.0)
+            shares.append(spec[(fr >= 4.5) & (fr <= 7.5)].sum() / (spec[(fr >= 1) & (fr <= 12)].sum() + 1e-12))
+            pps.append(np.ptp(r))
+        return np.array(shares), np.array(pps)
+
+    sh, pp = stats("violin")
+    assert np.mean(sh >= 0.6) >= 0.8 and np.median(pp) >= 20.0
+    sh, pp = stats("trumpet")
+    assert np.mean(sh >= 0.6) <= 0.2 and np.median(pp) <= 18.0
+    sh, pp = stats("glass")
+    assert np.mean(sh >= 0.6) == 0.0 and np.median(pp) <= 12.0
+    b.set_live_behavior(None)
+
+
+def test_intensity_knob_scales_the_piano_roll_trajectories(b, monkeypatch):
+    """The Intensity knob reaches piano-roll rendering as traj_gain; the stand-in's flat analysis note stays flat."""
+    seen = []
+
+    class Fake:
+        ui_timbres = True
+
+        def render(self, notes, **kw):
+            seen.append(kw["traj_gain"])
+            return np.zeros(160, np.float32), 16000
+
+    monkeypatch.setattr(b, "_neural", lambda: Fake())
+    note = [{"midi": 60, "start": 0.0, "len": 0.5, "vel": 100}]
+    b.set_param("artint", 0.5)
+    b._render_neural_once(note, "violin", {})
+    b.set_param("artint", 1.0)
+    b._render_neural_once(note, "violin", {})
+    b._render_neural_once(note, "violin", {"traj_gain": 0.0})
+    b.set_param("artint", 0.5)
+    assert seen == [pytest.approx(1.0), pytest.approx(2.0), 0.0]

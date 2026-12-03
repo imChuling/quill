@@ -86,6 +86,53 @@ class Instrument:
             else None
         )
         self.amp_tail_ratio = float(amp_tail_ratio)  # per-frame decay ratio applied beyond the end of the amp_env table
+        # Optional pitch map (set_pitch_map): harmonic amplitudes sampled at several pitches. A single snapshot has to guess
+        # how the spectrum changes with pitch; a source that can be sampled at any pitch (a DDSP timbre) does not need the guess.
+        self.pitch_map_logf0 = None  # [P] log2 Hz, ascending
+        self.pitch_map_H = None  # [P,K] amplitudes on the H_steady scale
+        self.pitch_map_noise = None  # [P] noise-level multiplier, 1 at f0_ref
+
+    def set_pitch_map(self, f0_hz, H, noise=None):
+        """Attach harmonic amplitudes sampled at the pitches f0_hz ([P] Hz, [P,K]). Rows are rescaled together so the row
+        at f0_ref has the energy of H_steady; the level differences between pitches are kept. noise ([P]) is the noise
+        level at each pitch relative to the harmonic level; it is stored relative to its value at f0_ref."""
+        f0 = np.asarray(f0_hz, dtype=np.float64)
+        Hm = np.asarray(H, dtype=np.float64)
+        if f0.ndim != 1 or Hm.ndim != 2 or len(f0) < 2 or Hm.shape[0] != len(f0):
+            return False
+        order = np.argsort(f0)
+        f0, Hm = f0[order], Hm[order]
+        K = self.K
+        if Hm.shape[1] < K:
+            Hm = np.pad(Hm, ((0, 0), (0, K - Hm.shape[1])))
+        Hm = np.ascontiguousarray(Hm[:, :K])
+        lf = np.log2(np.maximum(f0, 1e-6))
+        ref = np.array([np.interp(np.log2(self.f0_ref), lf, Hm[:, k]) for k in range(K)])
+        e_ref = float(np.sqrt((ref**2).sum()))
+        e_std = float(np.sqrt((self.H_steady**2).sum()))
+        if e_ref <= 0 or e_std <= 0:
+            return False
+        self.pitch_map_logf0 = lf
+        self.pitch_map_H = Hm * (e_std / e_ref)
+        # The sustain motion of the one analyzed note (spec_traj, amp_traj) is indexed by harmonic number. Replayed at
+        # other pitches it moves the wrong partials by up to 6 dB, the same single-note guess the map removes, so a
+        # pitch-mapped instrument holds the sampled spectrum. The attack trajectory goes the same way: for a note
+        # rendered by a model it is not an attack, it is the model's spectrum at the low loudness of the note's first
+        # frames, and it lifts upper partials by up to 10 dB for a third of a second on every key press.
+        self.spec_traj = None
+        self.amp_traj = None
+        self.atk_traj = None
+        if noise is not None and len(noise) == len(f0):
+            nz = np.maximum(np.asarray(noise, dtype=np.float64)[order], 0.0)
+            n_ref = float(np.interp(np.log2(self.f0_ref), lf, nz))
+            self.pitch_map_noise = nz / n_ref if n_ref > 0 else None
+        return True
+
+    def noise_mul_at(self, f0_hz):
+        """Noise-level multiplier at a played pitch (1 without a pitch map)."""
+        if self.pitch_map_noise is None:
+            return 1.0
+        return float(np.interp(np.log2(max(float(f0_hz), 1e-6)), self.pitch_map_logf0, self.pitch_map_noise))
 
 
 def build_instrument(
@@ -225,7 +272,7 @@ def build_instrument(
         noise_table = np.zeros(tlen, dtype=np.float32)
 
     vib = snap.get("vibrato") or {}
-    return Instrument(
+    inst = Instrument(
         H_steady,
         ratio_k,
         attack,
@@ -244,3 +291,7 @@ def build_instrument(
         atk_traj=atk_traj,
         atk_fps=sr / max(harm_hop, 1),
     )
+    pm = snap.get("pitch_map")
+    if pm is not None:
+        inst.set_pitch_map(pm["f0"], pm["H"], pm.get("noise"))
+    return inst

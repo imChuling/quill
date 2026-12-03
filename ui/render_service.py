@@ -118,9 +118,9 @@ def _render_tone_l0(notes: list, eng):
     dur = max(t for t, kind, *_ in evs if kind == "off") + 0.5
     with _render_lock:  # the cached engine is shared across requests
         y = np.asarray(eng.render_offline(evs, dur), np.float32)
-    peak = float(np.max(np.abs(y))) if y.size else 0.0
-    if peak > 0:
-        y = (y / peak * 0.9).astype(np.float32)
+    from neural.loudness import level
+
+    y = level(y, eng.sr)  # same loudness as the neural path
     out_peak = float(np.max(np.abs(y))) if y.size else 0.0
     buf = _io.BytesIO()
     sf.write(buf, y, eng.sr, format="WAV")

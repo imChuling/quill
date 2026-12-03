@@ -70,12 +70,51 @@ class _RecQueue:
 
 
 class _MidiRouter:
-    """Routes external MIDI through the on-screen keyboard's articulation logic (on/off via note_on/off; other events go to the queue)."""
+    """Routes external MIDI through the on-screen keyboard's articulation logic (on/off via note_on/off; other events go to the queue).
+
+    put() runs on the CoreMIDI callback thread, whose stack is 512 KB. Note handling reaches LAPACK through the behavior
+    retrieval, which overflows a stack that small (bus error). So put() only enqueues; one worker thread with Python's
+    default stack handles the events in order."""
+
+    _jobs: queue.Queue = queue.Queue()
+    _worker = None
+    _wlock = threading.Lock()
 
     def __init__(self, bridge):
         self._b = bridge
+        self.error_flag = False
+
+    @classmethod
+    def _ensure_worker(cls):
+        with cls._wlock:
+            if cls._worker is None or not cls._worker.is_alive():
+                prev = threading.stack_size(16 * 1024 * 1024)  # explicit, whatever the process default is
+                try:
+                    cls._worker = threading.Thread(target=cls._run, name="quill-midi-router", daemon=True)
+                    cls._worker.start()
+                finally:
+                    threading.stack_size(prev)
+
+    @classmethod
+    def _run(cls):
+        while True:
+            router, ev = cls._jobs.get()
+            try:
+                router._handle(ev)
+            except Exception:
+                router.error_flag = True  # a bad event must not stop MIDI handling
+            finally:
+                cls._jobs.task_done()
 
     def put(self, ev):
+        self._ensure_worker()
+        self._jobs.put((self, ev))
+
+    def flush(self):
+        """Block until every queued event has been handled."""
+        self._jobs.join()
+
+    def _handle(self, ev):
         if ev.kind == "on":
             art = self._b.note_on(ev.note, ev.vel, "auto")
             hook = getattr(self._b, "on_art", None)  # show the MIDI note's articulation in the UI
@@ -124,6 +163,7 @@ class QuillBridge(
         self._midi = None
         self._default_path = Path(snapshot)  # default timbre snapshot
         self._last_snap = None  # most recently captured/loaded snapshot (for saving)
+        self._inst_gen = 0  # bumped by every timbre swap (_swap_instrument); a debounced rebuild checks it before it lands
         self._last_centroid = 6.0
         self._gi = GestureInterpreter()  # single source of thresholds and durations (legato_max_st, velocity -> slide speed, ...)
         self._held = []  # keys currently held live (in press order)
@@ -177,6 +217,8 @@ class QuillBridge(
         if norm > 1e-6:
             g = self._ref_energy / norm
             inst.H_steady = (Hs * g).astype(np.float32)
+            if getattr(inst, "pitch_map_H", None) is not None:
+                inst.pitch_map_H = inst.pitch_map_H * g
             ag = np.asarray(getattr(inst, "attack_grain", []), np.float64)
             if ag.size:
                 inst.attack_grain = (ag * g).astype(np.float32)
@@ -387,6 +429,10 @@ class QuillBridge(
         otherwise plain."""
         if art == "slide" and prev >= 0:
             return 2
+        from neural.neural_take import UI_FIXED_PITCH_BEHAVIORS
+
+        if getattr(self, "_live_behavior", None) in UI_FIXED_PITCH_BEHAVIORS:
+            return 0  # a glass cannot vibrato (see UI_FIXED_PITCH_BEHAVIORS)
         depth = getattr(self, "_live_vib", None)
         if depth is None:
             depth = float(self.params.get("vibdepth", 0.0))
@@ -409,15 +455,26 @@ class QuillBridge(
         score = []
         if prev >= 0 and art in ("slide", "legato"):
             score.append({"midi": int(prev), "dur": 0.2, "art": 0})
-        score.append({"midi": int(midi), "dur": dur + 0.12, "art": art_i})  # 0.12 s extra, so cutting at dur drops the phrase-end bow release
+        # 0.12 s extra, so cutting at dur drops the phrase-end bow release. With the vibrato depth (knob or CC1) down,
+        # the note is straight: the player asked for no vibrato, so it is not left to the library.
+        score.append({"midi": int(midi), "dur": dur + 0.12, "art": art_i, "straight": art_i == 0})
+        if getattr(self, "_live_follow", True):
+            # At key down nobody knows this is the last note of a phrase. Without a following note the query says
+            # "a phrase of one note", and the nearest library entries are the few isolated notes, the same ones for
+            # every pitch and rarely with vibrato. A placeholder after it makes the query "a note inside a phrase".
+            score.append({"midi": int(midi), "dur": 0.3, "art": 0})
+        from neural.neural_take import UI_BEHAVIOR_ATTACK_S
+
         f0, loud = control_from_behavior(
             score, nn, pitch_glide=False, envelope=env,
             traj_gain=float(getattr(self, "_live_gain", 1.0)),
             preserve_vibrato_rate=True,
+            sustain_anchor=True,
+            attack_s=UI_BEHAVIOR_ATTACK_S.get(self._live_behavior) if not (prev >= 0 and art in ("slide", "legato")) else None,  # a fresh attack only
         )[:2]
         f0 = f0.numpy()[0, :, 0].astype(np.float64)
         loud = loud.numpy()[0, :, 0].astype(np.float64)
-        if len(score) == 2:
+        if prev >= 0 and art in ("slide", "legato"):
             start = int(0.2 * FPS) - 5  # second note's start in the control stream (minus the 20 ms crossfade overlap)
             f0, loud = f0[start:], loud[start:]
         keep = max(8, int(dur * FPS))
@@ -463,6 +520,10 @@ class QuillBridge(
             set_tone_tilt((v - 0.5) * 12.0)  # ±6 dB/oct, matches the UI label
         elif name == "artint":
             set_articulation_intensity(v * 2.0)  # knob 0.5 gives the default intensity, 1.0 doubles friction and dips
+            # With a behavior library the same knob is the trajectory strength (traj_gain) for the keys and the piano
+            # roll: 0.5 plays the library as recorded, 1.0 doubles its pitch and loudness movement, 0.15 and below
+            # leaves 30% of it. Same range as the web panel's INTENSITY (0.3 to 2.0).
+            self._live_gain = min(2.0, max(0.3, v * 2.0))
         elif name == "strum":
             self._gi.strum_spread = (8.0 + v * 70.0) / 1000.0  # string-to-string offset 8 to 78 ms (same formula as the UI)
         elif name == "gsens":
@@ -474,12 +535,27 @@ class QuillBridge(
             self._rebuild_instrument_later()
         return True
 
+    def _swap_instrument(self, inst, snap):
+        """Put a newly loaded or captured timbre into the engine and record its snapshot, as one step. A debounced
+        rebuild that started from the previous snapshot then finds a newer generation and does not overwrite it."""
+        with self._state_lock:
+            self._inst_gen += 1
+            self._last_snap = snap
+            self.engine.set_instrument(inst)
+
     def _rebuild_instrument(self):
-        """Rebuild the instrument from the current snapshot and pick/noise knobs, then hot swap (the attack grain is shaped at build time)."""
+        """Rebuild the instrument from the current snapshot and pick/noise knobs, then hot swap (the attack grain is shaped at build time).
+
+        Runs on a timer thread about 60 ms after a Pick change. A timbre loaded meanwhile wins: it was built with the
+        current Pick value already. Without that check, restoring a session (knobs first, then the timbre) could leave
+        the engine on the instrument this rebuild started from, the default tone, under the restored timbre's name."""
         from snapshot import load_snapshot
         from synth.instrument import build_instrument
 
-        snap = self._last_snap or load_snapshot(str(self._default_path))
+        with self._state_lock:
+            gen = self._inst_gen
+            snap = self._last_snap
+        snap = snap or load_snapshot(str(self._default_path))
         tex = bool((snap.get("meta", {}) or {}).get("texture"))
         inst = build_instrument(
             snap, noise_level=0.6 if tex else 0.02, pick=float(self.params.get("pick", 0.5))
@@ -488,6 +564,8 @@ class QuillBridge(
         if not tex and "noise" in self.params:
             inst.noise_level = float(self.params["noise"])
         with self._state_lock:
+            if gen != self._inst_gen:
+                return  # a newer timbre arrived while this was building
             self.engine.set_instrument(inst)
 
     def _rebuild_instrument_later(self, delay_s=0.06):
