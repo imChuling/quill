@@ -554,7 +554,12 @@ class BridgeCaptureMixin:
     # ---- live stand-in for render-only (DDSP) timbres ----
     def _ddsp_ckpt(self, instrument):
         """Checkpoint path of a built-in or baked DDSP timbre, or None when the name is unknown."""
-        from neural.neural_take import USER_DDSP_DIR, available_instruments, timbre_ckpt, user_ddsp_instruments
+        from neural.neural_take import (
+            USER_DDSP_DIR,
+            available_instruments,
+            timbre_ckpt,
+            user_ddsp_instruments,
+        )
 
         key = str(instrument or "")
         if key in available_instruments():

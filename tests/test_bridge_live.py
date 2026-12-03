@@ -498,9 +498,8 @@ def test_pending_pick_rebuild_does_not_replace_a_newly_loaded_timbre(tmp_path, m
     land on top of the timbre loaded after it (it used to leave the default tone in the engine)."""
     import threading
 
-    from snapshot import load_snapshot, save_snapshot
-
     import ui.bridge as desktop
+    from snapshot import load_snapshot, save_snapshot
 
     b = QuillBridge()
     monkeypatch.setattr(desktop, "USER_TONES", tmp_path)  # the mixins read the tone folder from ui.bridge

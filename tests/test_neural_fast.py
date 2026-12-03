@@ -254,7 +254,7 @@ def test_release_s_fades_the_phrase_end_and_leaves_the_rest_alone():
     for inst in ("violin", "glass"):
         nt = NeuralTake(device="cpu")
 
-        def run(**kw):
+        def run(nt=nt, inst=inst, **kw):
             # noise off: the noise branch draws a different sequence when the control stream gets longer
             y, sr = nt.render(notes, instrument=inst, grid_lock=True, target_lufs=-18.0, noise_gain=0.0, **kw)
             return np.asarray(y, np.float64), sr

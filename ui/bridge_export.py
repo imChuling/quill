@@ -57,7 +57,6 @@ class BridgeExportMixin:
             else:
                 import copy
 
-                import numpy as np
                 import soundfile as sf
 
                 from runtime.engine import Engine
