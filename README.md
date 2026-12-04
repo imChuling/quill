@@ -1,8 +1,7 @@
 # Quill
 
-Quill learns how an instrument sounds and how it is played as two separate assets, so you
-can mix them: play a wine glass with a violinist's vibrato, or a trumpet with a guitarist's
-slides.
+Quill separates **how an instrument sounds** from **how it is played**, so you can mix the
+two. Play a wine glass with a violinist's vibrato, or a trumpet with a guitarist's slides.
 
 [![Demo](https://img.shields.io/badge/Demo-YouTube-daa520?style=flat&labelColor=100d08)](https://youtu.be/AvYoA9-lOm8)
 [![ISMIR 2026](https://img.shields.io/badge/ISMIR_2026-Late--Breaking_Demo-daa520?style=flat&labelColor=241f14)](https://ismir2026program.ismir.net/lbd_613.html#details)
@@ -14,30 +13,82 @@ slides.
 > **I have never run it on Windows.** I have not run the app on Linux either; only the tests
 > for the core algorithms run there (Ubuntu, in CI). More in [Platform support](#platform-support).
 
-## Overview
+**Contents:** [What Quill does](#what-quill-does) ·
+[Try the app](#try-the-app) ·
+[How it works](#how-it-works) ·
+[Results](#results) ·
+[Reproduce the paper](#reproduce-the-paper) ·
+[Limitations](#limitations)
 
-A recording keeps an instrument's sound and one performance together. A sampler replays
-that recording. Timbre transfer follows a live performance, so the expression stays tied to
-that take. MIDI-DDSP generates expression inside a model, for the instruments it was trained
-on. None of these stores a way of playing as something a new melody can reuse with a
-different sound.
+## What Quill does
 
-Quill does. From a pitched, monophonic recording it builds two things:
+A recording holds two things at once: the sound of the instrument and the way the player
+shaped each note. A sampler replays both together. If you want a violinist's vibrato on a
+trumpet, you usually draw the pitch curves by hand.
 
-- a **timbre** you can play from a MIDI keyboard, and
-- a **behavior library** that records how each note in the recording was shaped: its
-  vibrato, its slides, its swell.
+Quill keeps the two apart. From a recording of one instrument playing one note at a time,
+it builds two separate pieces:
 
-When you play or write a new melody, each note borrows the pitch and loudness curves of a
-similar recorded note, and those curves drive whichever timbre you choose. Changing the
-pairing retrains nothing.
+| Piece | What it holds | Example |
+|---|---|---|
+| **Timbre** | what the instrument sounds like | the tone of a rubbed wine glass |
+| **Behavior library** | how each recorded note moved: its vibrato, slides and swells | 7,582 violin notes from a public dataset |
+
+When you play or load a new melody, Quill looks up a similar recorded note for each new
+note and copies its movement. That movement then drives whichever timbre you picked. You
+can swap either piece at any time, and nothing has to be retrained.
 
 This repository holds the code and the listening-study data for the ISMIR 2026
 Late-Breaking Demo paper.
 
-## Architecture
+## Try the app
 
-Quill has three layers. Live playing and offline rendering share one code path.
+You need Python 3.10. Conda is the easiest way to get it.
+
+```bash
+git clone https://github.com/imChuling/quill.git && cd quill
+conda create -n quill python=3.10 && conda activate quill
+pip install -r requirements.txt
+python ui/app_web.py
+```
+
+What you can do right away, with no downloads and no trained models:
+
+1. Click **PRESS TO CAPTURE** and record or load a short pitched sound.
+2. Play it from the on-screen keyboard or any class-compliant MIDI keyboard.
+3. Record into the piano roll.
+4. Click **SAVE**. This stores the sound as a timbre. If the take has two or more notes, it
+   also stores a behavior library that any other sound can then play with.
+
+The neural timbres and **BAKE DDSP** (which fine-tunes a neural timbre from a take of 8 s or
+more) need trained models in `checkpoints/`. No models are published, so you have to train
+them yourself; see [Reproduce the paper](#reproduce-the-paper).
+
+## How it works
+
+There are five steps. Live playing and offline rendering use the same code.
+
+1. **Capture a timbre.** Quill finds the pitch of the recording and measures the strength
+   of each harmonic. What is left after the harmonics are removed is kept as noise. To play
+   another pitch, it moves the harmonics while keeping the spectral shape in place.
+2. **Describe each note.** In a recording with several notes, Quill cuts the notes apart
+   and gives each one a label: *plain*, *vibrato* or *slide*. It stores the note's pitch and
+   loudness curves, plus where the note sat in its phrase.
+3. **Find a match.** For each note of a new melody, Quill picks a recorded note with the
+   same label and a similar position, length and pitch.
+4. **Fit it.** The chosen curves are stretched to the new note's length and moved to its
+   pitch. A few simple rules clean them up, for example removing stray wobble from a plain
+   note.
+5. **Make sound.** The curves drive a timbre. For live playing this is a fast additive
+   synthesizer. For rendered audio it can be a small neural model (DDSP).
+
+Both kinds of timbre take the same two inputs, **pitch and loudness**. The behavior library
+supplies exactly these. That shared interface is why any library can drive any timbre.
+
+<details>
+<summary><b>Technical details</b> (algorithms, numbers, code layout)</summary>
+
+**Layers.**
 
 ```
 L2  Neural timbre   DDSP harmonic-plus-noise models, one per instrument (offline rendering)
@@ -46,10 +97,48 @@ L1  Behavior        note segmentation, articulation labels, behavior libraries, 
 L0  Spectral core   harmonic + noise analysis, additive resynthesis, real-time MIDI engine
 ```
 
-Both timbre backends take the same two control signals: **f0 and loudness**. The behavior
-library supplies exactly these. That shared interface is why a library can drive any of the
-timbres without a learned adapter. The audio callback depends only on `numpy` and `numba`;
-`torch` and `librosa` stay outside it.
+The audio callback depends only on `numpy` and `numba`; `torch` and `librosa` stay outside
+it.
+
+**1. Capture.** PESTO estimates f0, with pYIN as a fallback. On a short-time Fourier
+transform, parabolic interpolation of the log-magnitude peaks measures up to 60 harmonics
+per frame. The harmonics are subtracted from the magnitude spectrum, keeping the original
+phase, and what remains is stored as a 40-band noise envelope and a short attack. To play a
+new pitch, the synthesizer resamples the spectral envelope at the new harmonic frequencies,
+so the formants stay in place.
+
+**2. Segmentation and labels.** pYIN gives an f0 curve. Note boundaries are the union of
+detected onsets and steps in the median-filtered f0; the steps catch legato notes that have
+no new attack. Rules on each note's pitch contour assign the label: under 30 cents of range
+is *plain*, a mostly one-way drift of more than 60 cents is a *slide*, and four or more
+direction changes make a *vibrato*. Each note is stored as four 48-point curves (pitch
+deviation, energy, brightness, noisiness) and six context features (pitch, duration, gap
+before, gap after, phrase start, phrase end). See
+[`docs/behavior_library_format.md`](docs/behavior_library_format.md).
+
+**3. Retrieval.** Candidates are limited to the same label, then ranked by Euclidean
+distance over the standardized context features. The app can also add a small cost for
+pitch and energy jumps at note boundaries, and a bonus for taking the note that followed the
+previous choice in its source phrase.
+
+**4. Adaptation.** The curves are interpolated to the note's length at 250 frames per
+second. Plain notes get a 3 Hz low-pass to remove leftover vibrato, vibrato notes lose drift
+below 2 Hz, and slides take their interval from the score. When a note is much longer or
+shorter than its source, whole vibrato cycles are added or removed so the recorded rate is
+kept. Pitch deviation becomes f0, and energy shapes a phrase-level loudness envelope. Notes
+join with a 20 ms loudness crossfade.
+
+**5. Synthesis.** For live playing, the spectral engine renders a 256-sample block for 16
+voices in a median of 2.65 ms (p95 3.1 ms) against a 5.8 ms budget on an Apple M2. For
+rendered audio, a DDSP model (an MLP and GRU decoder, 494,718 parameters) turns f0 and
+loudness into 60 harmonic and 65 noise-band amplitudes at 16 kHz, trained with a
+multi-scale spectral loss.
+
+**Live playing.** A gesture interpreter turns overlapping keys into legato or slides, fast
+note clusters into strums, and the mod wheel into vibrato depth. In behavior mode, each key
+press retrieves a trajectory using a running estimate of how long you hold notes.
+
+**Code layout.**
 
 ```
 analysis/   capture: f0, harmonics, residual, snapshot, segmentation, articulation
@@ -63,74 +152,164 @@ tests/      pytest suite
 docs/       behavior library and .tplib format specs, third-party licenses
 ```
 
-## Pipeline
-
-**1. Capture a timbre.** PESTO estimates f0, with pYIN as a fallback. On a short-time
-Fourier transform, parabolic interpolation of the log-magnitude peaks measures up to 60
-harmonics per frame. The harmonics are subtracted from the magnitude spectrum, keeping the
-original phase, and what remains is stored as a 40-band noise envelope and a short attack.
-To play a new pitch, the synthesizer resamples the spectral envelope at the new harmonic
-frequencies, so the formants stay in place.
-
-**2. Describe how each note was played.** For a multi-note recording, pYIN gives an f0
-curve. Note boundaries are the union of detected onsets and steps in the median-filtered
-f0; the steps catch legato notes that have no new attack. Rules on each note's pitch contour
-assign one of three labels: under 30 cents of range is *plain*, a mostly one-way drift of
-more than 60 cents is a *slide*, and four or more direction changes make a *vibrato*. Each
-note is stored as four 48-point curves (pitch deviation, energy, brightness, noisiness) and
-six context features (pitch, duration, gap before, gap after, phrase start, phrase end).
-See [`docs/behavior_library_format.md`](docs/behavior_library_format.md).
-
-**3. Retrieve behavior for a new score.** For each note, candidates are limited to the same
-label, then ranked by Euclidean distance over the standardized context features. The app
-can also add a small cost for pitch and energy jumps at note boundaries, and a bonus for
-taking the note that followed the previous choice in its source phrase.
-
-**4. Adapt and render.** The chosen curves are interpolated to the note's length at 250
-frames per second. A few rules keep the result usable: plain notes get a 3 Hz low-pass to
-remove leftover vibrato, vibrato notes lose drift below 2 Hz, and slides take their interval
-from the score. When a note is much longer or shorter than its source, whole vibrato cycles
-are added or removed so the recorded rate is kept. Pitch deviation becomes f0, and energy
-shapes a phrase-level loudness envelope. Notes join with a 20 ms loudness crossfade.
-
-**5. Make sound.** For live playing, the spectral engine renders a 256-sample block for 16
-voices in a median of 2.65 ms (p95 3.1 ms) against a 5.8 ms budget on an Apple M2. For
-rendered audio, a DDSP model (an MLP and GRU decoder, 494,718 parameters) turns f0 and
-loudness into 60 harmonic and 65 noise-band amplitudes at 16 kHz, trained with a
-multi-scale spectral loss.
-
-When you play live, a gesture interpreter turns overlapping keys into legato or slides,
-fast note clusters into strums, and the mod wheel into vibrato depth. In behavior mode,
-each key press retrieves a trajectory using a running estimate of how long you hold notes.
+</details>
 
 ## Results
 
-All from the paper. Listening data and analysis are in [`eval/listening/`](eval/listening/).
+All numbers are from the paper. The listening data and its analysis are in
+[`eval/listening/`](eval/listening/).
 
 | Question | Result |
 |---|---|
-| Does behavior follow its source and timbre its own? | 12/12 source-attribution checks across violin, trumpet and guitar |
-| Do listeners hear retrieved behavior as human-like? | 19/19 preferred it over a flat control |
-| Do articulation labels add expression? | 18/19 preferred labeled over all-plain renders |
-| Can listeners tell whose playing it is on another instrument? | 109/114 cross-instrument ABX responses correct |
-| Does the label alone change the vibrato? | Paired median vibrato-band ratio 7.0 in the control signal, 4.7 after synthesis (n=29) |
-| Can both assets come from a small recording? | Glass: held-out spectral loss 7.1, against 12.1 to 13.2 through the violin and trumpet models |
+| Does the rendered playing follow the behavior source, and the sound follow the timbre source? | Yes in 12 of 12 checks across violin, trumpet and guitar |
+| Do listeners hear the borrowed playing as human-like? | 19 of 19 listeners preferred it over a flat version |
+| Do the three labels add expression? | 18 of 19 preferred labeled renders over all-plain ones |
+| Can listeners tell whose playing it is, on another instrument? | 109 of 114 cross-instrument ABX answers were correct |
+| Does the vibrato label alone change the vibrato? | Vibrato-band energy rose by a median factor of 7.0 in the control signal and 4.7 after synthesis (29 paired notes) |
+| Can both pieces come from a short recording? | Glass: held-out spectral loss 7.1, against 12.1 to 13.2 through the violin and trumpet models |
 
-## Quickstart
+## Reproduce the paper
+
+There are two levels. The first needs no data and finishes in seconds. The second rebuilds
+everything from the original datasets.
+
+| Level | What it checks | You need |
+|---|---|---|
+| **A. Quick check** | every listening-study number, and that the stored results are complete | this repository only |
+| **B. Full rebuild** | every rendering and timbre number, recomputed from scratch | three datasets and four model trainings |
+
+The paper's results map to scripts as follows.
+
+| Paper result | Script | Level |
+|---|---|---|
+| Listening study: M1 to M6 and the ABX trials | `eval/listening/analyze_study_v2.py` | A |
+| 12/12 source attribution, paired counterfactual, glass 2×2 | `tools/reproduce_lbd.py` | B (A checks the stored numbers only) |
+| Glass reconstruction: 7.1 against 12.1 to 13.2, and 8.9 | `tools/eval_timbre_cv.py` | B |
+
+### Level A: quick check
+
+Set up the environment as in [Try the app](#try-the-app), then run:
 
 ```bash
-conda create -n quill python=3.10 && conda activate quill
-pip install -r requirements.txt
-python ui/app_web.py
+python eval/listening/analyze_study_v2.py
+python tools/reproduce_lbd.py --check-only
 ```
 
-In the app, **PRESS TO CAPTURE** a sound, play the keyboard and record into the piano roll.
-**SAVE** stores the tone and, if the take has at least two notes, a behavior library that
-any other sound can then play with. Capture, live
-playing and behavior extraction need no checkpoints. The neural timbres and **BAKE DDSP**
-(which fine-tunes a neural timbre from a take of 8 s or more) need trained DDSP models in
-`checkpoints/`, which you have to train yourself (see [Reproduce the paper](#reproduce-the-paper)). Class-compliant MIDI keyboards work out of
-the box.
+The first script reads the anonymous responses in `eval/listening/` and prints every
+statistic. Look for these lines:
+
+```
+M4: 19/19  (greater) p=0.000002
+X1-X6 pooled: 109/114 = 95.6%  p=7.4e-27
+```
+
+It rewrites `eval/listening/listening_stats_v2.json`. If your numbers match, `git status`
+shows no change to that file.
+
+The second script checks that `checkpoints/eval/eval_results.json` contains every number the
+paper reports. Without trained models it ends with:
+
+```
+PASS: hashes and stored results check out; 10 of 10 checkpoints not present.
+```
+
+### Level B: full rebuild
+
+The rebuild runs in five steps. Each step uses the output of the one before.
+
+```
+datasets ──► 1. environment ──► 2. source data ──► 3. behavior libraries ──► 4. timbre models ──► 5. evaluations
+```
+
+**Step 1. Environment.** Use the same environment as in [Try the app](#try-the-app), and
+tell Quill where your datasets live:
+
+```bash
+export QUILL_DATASETS=/path/to/datasets
+```
+
+`requirements-lock.txt` pins a full development environment if you want the exact versions.
+
+**Step 2. Source data.** Download each set yourself and accept its terms. No dataset audio
+is included in this repository.
+
+| Data | Where to get it | Put it here |
+|---|---|---|
+| URMP | register on the URMP dataset page (Li et al., 2019) | `$QUILL_DATASETS/URMP/`, with the separated stems `AuSep_*.wav` and their `Notes_*.txt` |
+| GuitarSet | annotations through `mirdata`; mono microphone audio from the GuitarSet Zenodo record | `$QUILL_DATASETS/mirdata_guitarset/` and `$QUILL_DATASETS/GuitarSet_mic/<track>_mic.wav` |
+| Wine glasses | decent\|SAMPLES Wine Glasses, a free download from decent\|SAMPLES | `assets/glass/timbre_train/`, the 13 files below |
+
+The glass set uses these 13 files from the sample library: `Amaltheus Cellars Glass Note
+1-4.wav`, `Auburn Road Wine Glass Note 1-4.wav`, `C#6-073-01` to `-04.wav`, and
+`Fishbowl-1.wav`.
+
+**Step 3. Behavior libraries.** These commands turn the recordings into the four behavior
+libraries in `checkpoints/`.
+
+```bash
+python tools/extract_trajectories_urmp.py --inst vn  --urmp $QUILL_DATASETS/URMP -o checkpoints/urmp_vn_trajectories.npz
+python tools/extract_trajectories_urmp.py --inst tpt --urmp $QUILL_DATASETS/URMP -o checkpoints/urmp_tpt_trajectories.npz
+python tools/extract_guitarset_trajectories.py   # writes $QUILL_DATASETS/guitarset_trajectories.npz
+cp $QUILL_DATASETS/guitarset_trajectories.npz checkpoints/
+python tools/build_glass_assets.py               # writes checkpoints/glass_style.npz
+python tools/upgrade_library_format.py           # adds format metadata; skips files that already have it
+```
+
+*How to check:* extraction is deterministic, so a rebuilt library should match the paper's
+exactly. `python -m pytest -q tests/test_urmp_extraction_rules.py` checks the extraction
+rules against every label and context feature of the paper's URMP libraries.
+
+**Step 4. Timbre models.** First make one folder of WAV clips per instrument. Each clip
+should be one instrument playing one note at a time, with no accompaniment.
+
+| Model | Clips to use | Amount the paper used |
+|---|---|---|
+| violin | URMP separated violin stems (`AuSep_*_vn_*.wav`) | about 45 s |
+| trumpet | URMP separated trumpet stems (`AuSep_*_tpt_*.wav`) | about 40 s |
+| guitar | GuitarSet microphone audio | about 60 s |
+| glass | the 13 files from Step 2 | about 82 s |
+
+The script reads at most 120 files per folder. Then train the four models:
+
+```bash
+python -W ignore -m neural.train_ddsp --glob "<violin clips>/*.wav"  --name urmp_vn_12k  --steps 12000 --out checkpoints
+python -W ignore -m neural.train_ddsp --glob "<trumpet clips>/*.wav" --name urmp_tpt_12k --steps 12000 --out checkpoints
+python -W ignore -m neural.train_ddsp --glob "<guitar clips>/*.wav"  --name guitarset    --steps 12000 --out checkpoints
+python -W ignore -m neural.train_ddsp --glob "assets/glass/timbre_train/*.wav" --name glass --steps 6000 --out checkpoints
+```
+
+Each command writes `checkpoints/ddsp_<name>.pt`, keeping the weights with the best
+validation loss. Training uses the Apple GPU when there is one and the CPU otherwise.
+
+*How to check:* each run also writes three held-out notes, `ddsp_<name>_val*_orig.wav` and
+`ddsp_<name>_val*_recon.wav`. Listen to them side by side.
+
+The exact clips behind the paper's violin, trumpet and guitar models were not saved as a
+script. A rebuilt model will therefore differ slightly from the paper's, and its file hash
+will not match. The glass model is trained on a fixed list of 13 files, so its training data
+match the paper's.
+
+**Step 5. Evaluations.**
+
+```bash
+python tools/reproduce_lbd.py     # re-runs the rendering evaluations and compares with the stored numbers
+python tools/eval_timbre_cv.py    # glass cross-validation; writes checkpoints/eval/timbre_fidelity_cv.json
+```
+
+`reproduce_lbd.py` re-runs the evaluations and prints PASS or FAIL for each paper number
+within a stated tolerance. For rebuilt models it also reports a hash mismatch and keeps
+going; this is expected. Models trained on other clips can land outside the tolerance.
+
+Both scripts overwrite the stored results with your new numbers. To compare and then restore
+the originals:
+
+```bash
+git diff checkpoints/eval/              # see what changed
+git checkout checkpoints/eval/          # restore the stored versions
+```
+
+**Tests.** `ruff check . && python -m pytest -q` runs the lint and the full test suite.
+Tests that need missing checkpoints or a GPU are skipped.
 
 ### Platform support
 
@@ -192,91 +371,7 @@ datasets is included in this repository:
 [`checkpoints/MODEL_CARDS.md`](checkpoints/MODEL_CARDS.md) describes every file the paper
 used, with its hash. [`docs/third_party_licenses.md`](docs/third_party_licenses.md) lists
 the license of every dependency, pretrained model and dataset. To rebuild the files, follow
-the next section.
-
-## Reproduce the paper
-
-The paper reports three groups of numbers. Each has one script.
-
-| Paper result | Script | Needs |
-|---|---|---|
-| Listening study: M1 to M6 and the ABX trials | `eval/listening/analyze_study_v2.py` | nothing; the anonymous responses are in the repository |
-| 12/12 source attribution, paired counterfactual, glass 2×2 | `tools/reproduce_lbd.py` | all four timbre models and four behavior libraries |
-| Glass reconstruction: 7.1 against 12.1 to 13.2, and 8.9 | `tools/eval_timbre_cv.py` | the glass recordings, and the violin and trumpet models |
-
-### Without any data
-
-```bash
-python eval/listening/analyze_study_v2.py     # recomputes every listening-study number
-python tools/reproduce_lbd.py --check-only    # checks the stored results; hashes any checkpoint present
-```
-
-### Full rebuild
-
-**1. Environment.**
-
-```bash
-conda create -n quill python=3.10 && conda activate quill
-pip install -r requirements.txt               # requirements-lock.txt pins a full development environment
-export QUILL_DATASETS=/path/to/datasets
-```
-
-**2. Source data.** Download each set yourself and accept its terms.
-
-| Data | Where to get it | Where Quill looks |
-|---|---|---|
-| URMP | register on the URMP dataset page (Li et al., 2019) | `$QUILL_DATASETS/URMP/`, with the separated stems `AuSep_*.wav` and their `Notes_*.txt` |
-| GuitarSet | annotations through `mirdata`; mono microphone audio from the GuitarSet Zenodo record | `$QUILL_DATASETS/mirdata_guitarset/` and `$QUILL_DATASETS/GuitarSet_mic/<track>_mic.wav` |
-| Wine glasses | decent\|SAMPLES Wine Glasses, a free download from decent\|SAMPLES | `assets/glass/timbre_train/`, the 13 files below |
-
-The glass set uses these files from the sample library: `Amaltheus Cellars Glass Note 1-4.wav`,
-`Auburn Road Wine Glass Note 1-4.wav`, `C#6-073-01` to `-04.wav`, and `Fishbowl-1.wav`.
-
-**3. Behavior libraries.**
-
-```bash
-python tools/extract_trajectories_urmp.py --inst vn  --urmp $QUILL_DATASETS/URMP -o checkpoints/urmp_vn_trajectories.npz
-python tools/extract_trajectories_urmp.py --inst tpt --urmp $QUILL_DATASETS/URMP -o checkpoints/urmp_tpt_trajectories.npz
-python tools/extract_guitarset_trajectories.py   # writes $QUILL_DATASETS/guitarset_trajectories.npz
-cp $QUILL_DATASETS/guitarset_trajectories.npz checkpoints/
-python tools/build_glass_assets.py               # writes checkpoints/glass_style.npz
-python tools/upgrade_library_format.py           # adds the format metadata; skips files that have it
-```
-
-Library extraction is deterministic. `tests/test_urmp_extraction_rules.py` checks that the
-extraction rules reproduce every label and context feature of the paper's URMP libraries.
-
-**4. Timbre models.** Each command writes `<out>/ddsp_<name>.pt` and keeps the weights
-with the best validation loss.
-
-```bash
-python -W ignore -m neural.train_ddsp --glob "<violin clips>/*.wav"  --name urmp_vn_12k  --steps 12000 --out checkpoints
-python -W ignore -m neural.train_ddsp --glob "<trumpet clips>/*.wav" --name urmp_tpt_12k --steps 12000 --out checkpoints
-python -W ignore -m neural.train_ddsp --glob "<guitar clips>/*.wav"  --name guitarset    --steps 12000 --out checkpoints
-python -W ignore -m neural.train_ddsp --glob "assets/glass/timbre_train/*.wav" --name glass --steps 6000 --out checkpoints
-```
-
-The paper's models used about 45 s of URMP violin, 40 s of URMP trumpet and 60 s of
-GuitarSet audio. The exact clips were not saved as a script, so a rebuilt violin, trumpet
-or guitar model will not be identical to the paper's.
-
-**5. Evaluations.**
-
-```bash
-python tools/reproduce_lbd.py     # re-runs the rendering evaluations, compares with the stored numbers
-python tools/eval_timbre_cv.py    # glass cross-validation, writes checkpoints/eval/timbre_fidelity_cv.json
-```
-
-`reproduce_lbd.py` reports a hash mismatch for any rebuilt checkpoint and still runs. It
-reads the stored numbers in `checkpoints/eval/eval_results.json`, re-runs the evaluations,
-and prints pass or fail for each number within a stated tolerance. Models trained on other
-clips can land outside it. The run overwrites that file with the new numbers;
-`git diff checkpoints/eval/eval_results.json` shows the change and `git checkout` restores
-the stored version.
-
-```bash
-ruff check . && python -m pytest -q    # tests that need missing checkpoints or a GPU skip
-```
+[Level B](#level-b-full-rebuild).
 
 ## Limitations
 
@@ -292,8 +387,12 @@ ruff check . && python -m pytest -q    # tests that need missing checkpoints or 
   of audio.
 - **Labels.** The three articulation labels come from rules on the pitch contour and are
   not human-verified. Thresholds suit bowed vibrato; mild vibrato can be labeled plain.
-- **Latency.** Block render time is measured. End-to-end latency from key press to sound
-  has not been measured.
+- **Latency.** On a MacBook Air (M2) with its built-in speakers, a note reaches the sound
+  card a median of 24.4 ms after it enters the engine (95th percentile 29.7 ms, 200 trials;
+  run `python -m eval.latency_e2e`). This is a software measurement. It leaves out the
+  keyboard, MIDI transport and the speaker, and PortAudio's own fixed latency figure for the
+  same stream (43.9 ms) does not match its timestamps. No acoustic measurement has been made,
+  and Bluetooth outputs were not tested.
 
 ## Reflection
 

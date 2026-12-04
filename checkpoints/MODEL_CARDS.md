@@ -85,8 +85,8 @@ retrieved 4×48 trajectory, learned from MIDI-DDSP renders.
 - **Training data**: 1,916 note-level trajectory pairs from 24 GuitarSet solo MIDI files
   rendered by the teacher. Split by source file, 19 for training and 5 for validation. The
   URMP violin library serves only as the retrieval prototype.
-- **Result**: on held-out files, trajectory error against the teacher is 1.74 ± 0.13 times
-  lower than retrieval alone, over five seeds. There is no listening evaluation.
+- **Result**: on held-out files, measured against the teacher's trajectories, retrieval error
+  divided by student error is 1.74 ± 0.13 over five seeds. There is no listening evaluation.
 - **License**: weights CC BY-NC 4.0; MIDI-DDSP is Apache 2.0
 - **Published**: no
 - **SHA-256**: `238df55dadd812f4cea34dfefb9000d64d8eeaeba9855e79cabaf4cea8be1a8c`
