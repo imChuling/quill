@@ -143,6 +143,8 @@ Start at [the desktop entry point](__main__.py). The [main page](../ui/web/quill
 
 For a trained key, the [adapter](key_adapter.py) binds the player to four [stages](key_pipeline.py). [Behavior selection](key_behavior.py) chooses the source controls. The [gesture plan](key_gesture.py) describes the motion for the new note. The [acoustic response](key_response.py) adapts it to the target timbre. The synthesizer renders the attack and sustain. A replacement synthesizer supplies its own inserts.
 
+Numbers in module names such as [technique81](technique81.py) and [sequence88](sequence88.py) identify research iterations. The [session format](performance_options.py) keeps those names so older sessions still load. Follow [KeyPipeline.play](key_pipeline.py) for the order of operations on a trained key.
+
 The [FastAPI service](../ui/render_service.py) can render takes separately. The desktop app runs locally without starting this service.
 
 The file workflow draws on [HARP’s application entry point](https://github.com/TEAMuP-dev/HARP/blob/483041c1bfc582754767de13a415b7d9978fdf70/src/Main.cpp) and [media handling](https://github.com/TEAMuP-dev/HARP/blob/483041c1bfc582754767de13a415b7d9978fdf70/src/media/MediaDisplayComponent.cpp).

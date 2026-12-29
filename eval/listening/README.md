@@ -1,6 +1,8 @@
 # Listening study records
 
-The ISMIR paper reports the second study (v2). The [results and scoring notes](../../docs/research.md#listening-study) cover the interim analysis, two invalid responses and the glass trials. The [earlier pilot](surviving_records.md) contributed no observations to the published totals.
+The ISMIR paper reports the second study (v2). The [earlier pilot](surviving_records.md) contributed no observations to the published totals.
+
+The archived script preserves the published scoring. The [study record](../../docs/research.md#listening-study) explains when the interim analysis took place and how the script handled two invalid choices.
 
 | File | Contents |
 |---|---|

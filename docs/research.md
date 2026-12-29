@@ -22,7 +22,7 @@ python tools/reproduce_lbd.py --check-only
 ```
 
 1. The first command recomputes [listening statistics](../eval/listening/listening_stats_v2.json) from the archived response codes and stimulus key. In a Git checkout, `git diff -- eval/listening/listening_stats_v2.json` should show no change.
-2. The second checks [stored result fields](../checkpoints/eval/eval_results.json) and verifies the hashes of available assets. A fresh checkout reports **0/10** because the [models and libraries](../checkpoints/MODEL_CARDS.md) are omitted from the release. This check renders no audio.
+2. The second verifies the [archived result file](../checkpoints/eval/eval_results.json), its required fields and the hashes of any available assets. A fresh checkout reports **0/10** because the [models and libraries](../checkpoints/MODEL_CARDS.md) are omitted from the release. This check renders no audio.
 
 For [rendering](#rendering-with-the-original-assets), you need all ten original files. The [software tests](#software-tests) can run on synthetic input alone.
 
@@ -30,7 +30,9 @@ For [rendering](#rendering-with-the-original-assets), you need all ten original 
 
 Nineteen listeners chose which of two performances in a new timbre best matched a reference in pitch and dynamics. Both candidates used the same melody. Across the six main trials, listeners made 109 correct matches in 114 responses. These are repeated judgments from the same 19 people. No one chose “unsure”.
 
-The matching candidate was quieter in X5 and X6 by 4.8 and 5.6 dB RMS, respectively. A later analysis compared level envelopes using Pearson correlation on aligned 25 ms RMS windows. The candidate with the higher correlation to the reference was the match in all six main trials. The responses cannot establish which cues listeners used or how well gestures transfer to unfamiliar melodies.
+**Listening cues.** The matching candidate was quieter in X5 and X6 by 4.8 and 5.6 dB RMS, respectively. In a follow-up analysis, the matching candidate’s level envelope correlated more closely with the reference in all six main trials (Pearson correlation, aligned 25 ms RMS windows). The study leaves open which cues listeners used and whether they could recognize the gestures on unfamiliar melodies.
+
+**Proposed test.** Use new melodies and vary pitch deviation and dynamics independently. Within each trial, hold the MIDI and target timbre fixed, match overall levels and compare recognition with each cue alone and with both together.
 
 **Study record.** The [plan](../eval/listening/prereg_v2.md) ruled out interim analysis followed by further collection. An analysis of 12 responses preceded the final set of 19. Treat the counts as descriptive and interpret the tests cautiously. One submission contained two invalid choices (X4 and X7). The [archived analysis](../eval/listening/analyze_study_v2.py) counted both as incorrect. The plan did not specify how to score an invalid choice in a readable submission.
 
@@ -178,11 +180,11 @@ Glass and violin passed all four attribution checks. [Median spectral loss](../c
 
 ## Rendering with the original assets
 
-Use a separate checkout. Rendering writes WAVs and replaces `checkpoints/eval/eval_results.json`.
-
 1. Place the [ten study files](../checkpoints/MODEL_CARDS.md) in `checkpoints/`. Check the [data terms](third_party_licenses.md).
-2. Run `python tools/reproduce_lbd.py --check-only` and verify all ten hashes. Rendering stops for missing files but may continue after a hash mismatch.
-3. Run `python tools/reproduce_lbd.py` to compare [nine fields](../tools/reproduce_lbd.py) against the stored results within tolerance. Training, listening, glass cross-validation and live performance require separate tests.
+2. Run `python tools/reproduce_lbd.py --check-only`. Look for **10/10** verified hashes.
+3. Run `python tools/reproduce_lbd.py`. It checks the archive and all ten files before rendering. Missing or mismatched files stop the run.
+
+Each run writes WAVs and a new `eval_results.json` to its own folder under `checkpoints/` (`lbd-*`). The [comparison](../tools/reproduce_lbd.py) checks nine metrics against the unchanged archive using the specified tolerances. Training, listening, glass cross-validation and live performance require separate tests.
 
 <details>
 <summary>Files and training instructions</summary>

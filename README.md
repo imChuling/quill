@@ -4,6 +4,8 @@ Quill is a real-time synthesizer that turns a solo recording into two reusable a
 
 [Listen to examples](https://imchuling.github.io/project-quill.html) · [Desktop guide](desktop/README.md) · [Research and reproduction](docs/research.md) · [ISMIR paper](https://ismir2026program.ismir.net/lbd_613.html#details)
 
+In the listening grid, stay on the **Glass** row. Compare the **Glass** and **Violin** columns. Listen for vibrato on the long note and follow the pitch curve.
+
 ![Quill Studio with trumpet timbre, violin behavior and a nine-note phrase in the piano roll](docs/images/quill-studio.jpg)
 
 *Studio 1.1.5 with a local DDSP model and gesture library. The public version starts with Synth Pad and Your keys.*
@@ -19,50 +21,46 @@ python -m pip install -r desktop/packaging/runtime-lock.txt
 python -m desktop
 ```
 
-Click the on-screen keyboard or play a MIDI controller. The **Instant** engine can capture and play your own instruments without training. The source package omits the [trained DDSP models](checkpoints/MODEL_CARDS.md) and study recordings.
+Click the on-screen keyboard or play a MIDI controller. **Instant** lets you capture and play your own sounds without training. The source package omits the [trained DDSP models](checkpoints/MODEL_CARDS.md) and study recordings.
 
 ## Try a swap
 
-1. **Capture two takes.** Record a few clear solo notes with the Capture button or import a WAV through **Open Capture**. Choose **Save both** and wait for the name to appear under both **Timbre** and **Behavior**. Repeat with a second recording.
-2. **Listen to one change.** Choose the first recording in both columns. Open a melody with **Open MIDI** and play it. Change only **Behavior** to the second recording. Listen for changes in the attack, the pitch of a held note and the way notes join.
-3. **Reverse the pairing.** Click **Swap** to hear the second instrument play with the first recording’s gestures. Choose **WAV** to export the result for [Logic Pro or Ableton Live](desktop/README.md#logic-pro-and-ableton-live).
+1. **Capture two takes.** Record a few clear solo notes or import a WAV through **Open Capture**. Choose **Save both**. Wait for the name to appear under both **Timbre** and **Behavior**. Repeat with a second recording.
+2. **Change only the behavior.** Select the first take in both columns. Load a melody with **Open MIDI** and press **Play**. Switch **Behavior** to the second take and play it again. Listen to the attacks and the way notes join.
+3. **Reverse the pairing.** Click **Swap** to hear the second instrument with the first take’s gestures. Choose **WAV** to export the result for [Logic Pro or Ableton Live](desktop/README.md#logic-pro-and-ableton-live).
 
 ## How it works
 
-The spectral snapshot stores the attack, harmonics and residual noise. In parallel, [pYIN pitch tracking](tools/extract_style.py) and [note segmentation](desktop/capture_behavior.py) recover the timing and relative pitch, energy, brightness and noise of each note.
+**Capture.** A spectral snapshot stores the attack, harmonics and residual noise. In parallel, [pYIN](tools/extract_style.py) tracks fundamental frequency and Quill [divides the recording into notes](desktop/capture_behavior.py).
 
-Quill adapts these [trajectories](docs/behavior_library_format.md) to the new notes. A pitch bend stored in cents can follow a different melody. The [live player](desktop/live_behavior.py) estimates note duration as you play. The [piano roll](desktop/README.md#recording-and-playback) can use the written duration.
+**Behavior.** Quill samples [four curves](docs/behavior_library_format.md) at 48 points per note. They describe pitch, energy, brightness and noisiness relative to each note’s median. Storing pitch deviations in cents lets the same vibrato follow a new melody.
+
+**Performance.** When you press a key, the [live player](desktop/live_behavior.py) estimates the duration to shape the gesture. You control when the note ends. The [piano roll](desktop/README.md#recording-and-playback) can use the written duration. Instant plays the spectral snapshot. The [DDSP models used in the study](docs/research.md) share a pitch and loudness interface.
 
 [Signal path](desktop/README.md#signal-path) · [Tests](docs/research.md#software-tests)
 
-<details>
-<summary>Python example</summary>
+## Compare two performances in Python
 
-Save this script in the repository root. Put two monophonic WAVs and a MIDI file in `quill-work/` and run the script in the desktop environment. Use a fresh output path for each render.
+Keep the glass timbre and MIDI fixed. In `A.wav`, the glass keeps its own gestures. In `B.wav`, it takes on the violin’s gestures.
+
+Put two solo recordings (`glass.wav` and `violin.wav`) and `melody.mid` in `quill-work/`. Save the script in the repository root and run it in the desktop environment.
 
 ```python
 from quill import ResearchSession
 
-
-def main():
-    with ResearchSession("quill-work/library") as session:
-        violin = session.capture("quill-work/violin.wav")
-        trumpet = session.capture("quill-work/trumpet.wav")
-        notes = trumpet.behavior.read()
-        print(notes.channels, notes.trajectories.shape)
-        session.render(
-            "quill-work/melody.mid", "quill-work/swap.wav",
-            timbre=violin.timbre, behavior=trumpet.behavior,
-        )
-
-
 if __name__ == "__main__":
-    main()
+    with ResearchSession("quill-work/library") as session:
+        glass = session.capture("quill-work/glass.wav")
+        violin = session.capture("quill-work/violin.wav")
+
+        for name, behavior in [("A", glass.behavior), ("B", violin.behavior)]:
+            session.render(
+                "quill-work/melody.mid", f"quill-work/{name}.wav",
+                timbre=glass.timbre, behavior=behavior,
+            )
 ```
 
-The [Python API](quill/api.py) starts a local worker, so keep the main guard. Use `session.pairs()` to reopen saved pairs by name.
-
-</details>
+The [Python API](quill/api.py) starts a local worker, so keep the `__main__` guard. To render again, reopen saved pairs with `session.pairs()` and choose new output paths.
 
 ## Citation
 
