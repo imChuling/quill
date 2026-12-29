@@ -24,13 +24,15 @@ python tools/reproduce_lbd.py --check-only
 1. The first command recomputes [listening statistics](../eval/listening/listening_stats_v2.json) from the archived response codes and stimulus key. In a Git checkout, `git diff -- eval/listening/listening_stats_v2.json` should show no change.
 2. The second verifies the [archived result file](../checkpoints/eval/eval_results.json), its required fields and the hashes of any available assets. A fresh checkout reports **0/10** because the [models and libraries](../checkpoints/MODEL_CARDS.md) are omitted from the release. This check renders no audio.
 
-For [rendering](#rendering-with-the-original-assets), you need all ten original files. The [software tests](#software-tests) can run on synthetic input alone.
+The [full reproduction run](#rendering-with-the-original-assets) requires all ten original files. The [software tests](#software-tests) can run on synthetic input alone.
 
 ## Listening study
 
 Nineteen listeners chose which of two performances in a new timbre best matched a reference in pitch and dynamics. Both candidates used the same melody. Across the six main trials, listeners made 109 correct matches in 114 responses. These are repeated judgments from the same 19 people. No one chose “unsure”.
 
 **Listening cues.** The matching candidate was quieter in X5 and X6 by 4.8 and 5.6 dB RMS, respectively. In a follow-up analysis, the matching candidate’s level envelope correlated more closely with the reference in all six main trials (Pearson correlation, aligned 25 ms RMS windows). The study leaves open which cues listeners used and whether they could recognize the gestures on unfamiliar melodies.
+
+You can verify the scores from the [archived responses and stimulus key](../eval/listening/README.md). Recomputing the level differences and envelope correlations requires the original study audio, which the release omits.
 
 **Proposed test.** Use new melodies and vary pitch deviation and dynamics independently. Within each trial, hold the MIDI and target timbre fixed, match overall levels and compare recognition with each cue alone and with both together.
 
@@ -78,7 +80,7 @@ The last two rows show how the result changes if invalid entries or the entire s
 <details>
 <summary>Responses and scoring code</summary>
 
-The [interface](../tools/build_study_v2.py) randomized order and candidate positions by listener ID. Some listeners may have joined the [earlier pilot](../eval/listening/surviving_records.md), which used a fixed order. Only pilot totals survive. The results here use v2 responses only. Study audio is omitted.
+The [interface](../tools/build_study_v2.py) randomized order and candidate positions by listener ID. Some listeners may have joined the [earlier pilot](../eval/listening/surviving_records.md), which used a fixed order. Only pilot totals survive. The results here use v2 responses only.
 
 [Response codes](../eval/listening/raw_codes_v2.txt) · [Stimulus key](../eval/listening/study_v2_manifest.json) · [Main responses](../eval/listening/responses_main_v2.csv) · [Matching responses](../eval/listening/responses_abx_v2.csv) · [Statistics](../eval/listening/listening_stats_v2.json)
 

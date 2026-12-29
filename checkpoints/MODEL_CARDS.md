@@ -2,7 +2,9 @@
 
 ## Distribution policy
 
-The default spectral instrument needs no checkpoint. The [paper evaluation](../docs/research.md#rendering-with-the-original-assets) uses four timbre models, four [gesture libraries](../docs/behavior_library_format.md) and two predictors. The public release omits all ten files. See the [data terms](../docs/third_party_licenses.md) and [expected SHA-256 hashes](../tools/reproduce_lbd.py).
+The default spectral instrument needs no checkpoint. The [evaluator](../tools/eval_quill.py) computes the [nine reported metrics](../docs/research.md#rendering-with-the-original-assets) using four DDSP models and four [gesture libraries](../docs/behavior_library_format.md).
+
+Before rendering, the [reproduction script](../tools/reproduce_lbd.py) verifies the hashes of all ten archived files. The two predictors are checked only for archive integrity. The public release omits all ten files. See the [data terms](../docs/third_party_licenses.md).
 
 The archived libraries contain 7,582 violin, 4,054 trumpet, 16,861 guitar and 24 glass notes. These counts include repeated entries.
 

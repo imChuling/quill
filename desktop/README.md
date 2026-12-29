@@ -18,7 +18,7 @@ Select **Synth Pad** and **Your keys** to play immediately. To start with an exi
 
 Press the seal to start recording and press again to stop. Allow microphone access when prompted. Each take can last up to 60 seconds. **Open Capture** lets you load a file, trim the recording and adjust octave, filtering and noise. **From a song** needs Demucs and its separation model, which the desktop environment omits.
 
-Choose **Save both** for an Instant pair. The timbre appears first. Wait for behavior extraction before closing Quill. If only the timbre remains, try several clear notes on one instrument. Rapid slides and repeated pulses can merge or split during analysis.
+Name the take and click **Save both** for an Instant pair. The timbre appears first. Wait for the name to appear under **Behavior** before closing Quill. If only the timbre remains, try several clear notes on one instrument. Rapid slides and repeated pulses can merge or split during analysis.
 
 Choose **Timbre** and **Behavior** independently. **Match timbre** recalls the gestures from the same recording. **Swap** reverses two complete pairs and preserves the envelope. Hover over a saved timbre to rename or delete it. The × in the behavior list deletes a library.
 
@@ -27,7 +27,7 @@ Click the **Behavior** curves to cycle through up to 18 recorded notes. Pitch de
 ### Choosing a sound
 
 - **Instant** plays a spectral snapshot. **Your keys** uses key gestures for live playing, roll playback and WAV export.
-- **DDSP** requires a trained timbre. With the optional violin, trumpet or glass model, **Amp envelope** offers a suggested release time.
+- **DDSP** requires a trained timbre. Turn off **Original DDSP** in **Advanced** to use **Preview**. In this mode, **Amp envelope** suggests a release time for violin, trumpet or glass if it differs from your setting.
 - **Save both with DDSP** fine-tunes a local model copy. It needs a checkpoint, the corresponding gesture library and at least eight seconds of usable audio.
 
 In the roll, click to add a note, drag to move it and right-click to set an articulation. Space starts or stops playback. During MIDI recording, Space ends the take.

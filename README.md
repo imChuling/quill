@@ -25,9 +25,9 @@ Click the on-screen keyboard or play a MIDI controller. **Instant** lets you cap
 
 ## Try a swap
 
-1. **Capture two takes.** Record a few clear solo notes or import a WAV through **Open Capture**. Choose **Save both**. Wait for the name to appear under both **Timbre** and **Behavior**. Repeat with a second recording.
-2. **Change only the behavior.** Select the first take in both columns. Load a melody with **Open MIDI** and press **Play**. Switch **Behavior** to the second take and play it again. Listen to the attacks and the way notes join.
-3. **Reverse the pairing.** Click **Swap** to hear the second instrument with the first take’s gestures. Choose **WAV** to export the result for [Logic Pro or Ableton Live](desktop/README.md#logic-pro-and-ableton-live).
+1. **Capture two takes.** Press the **Capture** seal to start and stop recording a short solo phrase, or import a WAV via **Open Capture** → **Open a file**. Name the take and click **Save both**. Wait for it to appear under both **Timbre** and **Behavior**. Repeat with a second recording.
+2. **Change only the behavior.** Select the first take in both columns. Draw a few notes in the piano roll or choose **Open MIDI**. If the roll shows **Written gestures**, click **Use behavior**. Press **Play**. Switch **Behavior** to the second take and play again. Listen to the attacks and the way notes join.
+3. **Reverse the pairing.** Click **Swap**, then **Play** to hear the second instrument with the first take’s gestures. Choose **WAV** to export the result for [Logic Pro or Ableton Live](desktop/README.md#logic-pro-and-ableton-live).
 
 ## How it works
 
@@ -35,7 +35,9 @@ Click the on-screen keyboard or play a MIDI controller. **Instant** lets you cap
 
 **Behavior.** Quill samples [four curves](docs/behavior_library_format.md) at 48 points per note. They describe pitch, energy, brightness and noisiness relative to each note’s median. Storing pitch deviations in cents lets the same vibrato follow a new melody.
 
-**Performance.** When you press a key, the [live player](desktop/live_behavior.py) estimates the duration to shape the gesture. You control when the note ends. The [piano roll](desktop/README.md#recording-and-playback) can use the written duration. Instant plays the spectral snapshot. The [DDSP models used in the study](docs/research.md) share a pitch and loudness interface.
+**Retrieval.** The [live player](desktop/live_behavior.py) can match a new MIDI note to a recorded gesture. It considers articulation, pitch, estimated duration and how the note connects to the previous one.
+
+**Performance.** You decide when to release a key. The [piano roll](desktop/README.md#recording-and-playback) can use the written duration. Instant plays the spectral snapshot. The [DDSP models used in the study](docs/research.md) share a pitch and loudness interface.
 
 [Signal path](desktop/README.md#signal-path) · [Tests](docs/research.md#software-tests)
 
