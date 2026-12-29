@@ -87,3 +87,46 @@ def test_pair_timbre_survives_roundtrip(tmp_path):
     b.save_session(dict(FULL, pair_timbre="glass"))
     assert b.load_session()["pair_timbre"] == "glass"
     assert "pair_timbre" not in clean_session(dict(FULL, pair_timbre=""))
+
+
+def test_explicit_empty_behavior_and_zero_randomness_survive_disk(tmp_path):
+    b = _B(tmp_path / "state.json")
+    assert b.save_session({"live_behavior": "", "piano": {
+        "behavior": "old", "vib_random": 0, "live_timbre": False, "snap_recording": False,
+    }})["ok"]
+    session = b.load_session()
+    assert session["live_behavior"] == ""
+    assert session["piano"]["vib_random"] == 0
+    assert session["piano"]["live_timbre"] is False
+    assert session["piano"]["snap_recording"] is False
+    assert "live_behavior" not in clean_session({"piano": {"behavior": "legacy"}})
+
+
+def test_timbre_controls_accept_only_known_fields(tmp_path):
+    b = _B(tmp_path / "state.json")
+    settings = {"capturedResonance": False, "toneNoise": "clean", "gestureColour": True}
+    assert b.save_session({"model_options": dict(settings, other=True, phraseDetail="no")})["ok"]
+    assert b.load_session()["model_options"] == settings
+    assert "model_options" not in clean_session({"model_options": {"toneNoise": "bogus"}})
+
+
+def test_malformed_values_do_not_prevent_other_notes_restoring(tmp_path):
+    path = tmp_path / "state.json"
+    b = _B(path)
+    path.write_text('{"version":"bad"}')
+    assert b.load_session() == {}
+    for value in (None, {}, "?", float("inf"), float("nan")):
+        bad = dict(midi=64, start=0, len=1, vel=value)
+        good = dict(midi=70, start=1, len=.35, vel=95)
+        notes = [bad, dict(good, start=value), dict(good, len=value), good]
+        assert clean_session({"piano": {"notes": notes}})["piano"]["notes"] == [dict(good, art="pluck")]
+
+
+def test_unreadable_session_survives_autosave(tmp_path):
+    path = tmp_path / "session.json"
+    bridge = _B(path)
+    for content in (b"truncated{", b"[]", b"truncated{"):
+        path.write_bytes(content)
+        assert bridge.load_session() == {}
+        assert bridge.save_session(FULL)["ok"]
+    assert sorted(p.read_bytes() for p in tmp_path.glob("session.json.bad-*")) == [b"[]", b"truncated{"]

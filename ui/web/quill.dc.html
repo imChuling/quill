@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <script src="./support.js"></script>
+<script src="./swap.js"></script>
+<link rel="stylesheet" href="./vendor/fonts.css">
+<link rel="stylesheet" href="./tokens.css">
+<link rel="stylesheet" href="./studio.css">
+<link rel="stylesheet" href="./panels.css">
+<script src="./panels.js"></script>
+<script src="./workspace.js"></script>
+<link rel="stylesheet" href="./swap.css">
 </head>
 <body>
 <template id="__bundler_thumbnail" data-bg-color="#16140f">
@@ -18,584 +26,204 @@
   </svg>
 </template>
 <x-dc>
-<helmet>
-<link href="./vendor/fonts.css" rel="stylesheet">
-<style>
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: #15130e; }
-  body { display: flex; align-items: center; justify-content: center; overflow: hidden; font-family: 'Cormorant Garamond', serif; }
-  input[type=range] { -webkit-appearance: none; appearance: none; background: transparent; }
-  ::-webkit-scrollbar { height: 6px; width: 6px; }
-  ::-webkit-scrollbar-thumb { background: rgba(176,141,79,.35); border-radius: 3px; }
-  @keyframes recring { 0% { box-shadow: 0 0 0 0 rgba(180,70,60,.45); } 100% { box-shadow: 0 0 0 22px rgba(180,70,60,0); } }
-  /* button micro-interactions */
-  .qbtn { transition: transform .13s ease, box-shadow .13s ease, filter .13s ease; will-change: transform; }
-  .qbtn:hover { transform: translateY(-1.5px); filter: brightness(1.08); }
-  .qbtn:active { transform: translateY(1px) scale(.96); filter: brightness(.98); }
-  .qshine { position: relative; overflow: hidden; isolation: isolate; }
-  .qshine::after { content: ""; position: absolute; top: 0; left: 0; height: 100%; width: 55%; background: linear-gradient(100deg, transparent, rgba(255,255,255,.4), transparent); transform: translateX(-200%) skewX(-18deg); pointer-events: none; z-index: -1; }
-  .qshine:hover::after { animation: qsweep .8s ease; }
-  @keyframes qsweep { from { transform: translateX(-200%) skewX(-18deg); } to { transform: translateX(260%) skewX(-18deg); } }
-  /* CAPTURE column animation: shared easing --qe, breathing 4.5s, entrance .4s, colour change .5s */
-  :root { --qe: cubic-bezier(.22,.61,.36,1); }
-  @keyframes quillBreath { 0%,100% { box-shadow: 0 8px 20px rgba(0,0,0,.5), 0 0 0 0 rgba(224,192,137,0), inset 0 2px 4px rgba(255,240,200,.4), inset 0 -5px 9px rgba(60,40,15,.55); }
-                           50%     { box-shadow: 0 9px 26px rgba(0,0,0,.46), 0 0 24px 5px rgba(224,192,137,.22), inset 0 2px 4px rgba(255,240,200,.45), inset 0 -5px 9px rgba(60,40,15,.5); } }
-  .quillBreathe { animation: quillBreath 4.5s ease-in-out infinite; }
-  .sealbtn::before { content: ""; position: absolute; inset: -8px; border-radius: 50%;
-                     border: 1.5px solid rgba(201,168,106,.38);
-                     transition: border-color .2s, box-shadow .2s; }         /* seal edge ring = hint that it is pressable */
-  .sealbtn:hover::before { border-color: #e0c089; box-shadow: 0 0 14px rgba(201,168,106,.28); }
-  .sealbtn.capturing::before { border-color: #e0c089;
-                               animation: sealBreath 2.8s ease-in-out infinite; }   /* recording = halo breathing */
-  @keyframes sealBreath {
-    0%,100% { box-shadow: 0 0 8px rgba(224,192,137,.28); border-color: rgba(224,192,137,.55); transform: scale(1); }
-    50%     { box-shadow: 0 0 20px rgba(224,192,137,.6); border-color: rgba(224,192,137,.95); transform: scale(1.045); } }
-  /* entrance animations move, they never hide: while the window is covered the page gets no animation frames, and
-     an animation waiting at opacity 0 would leave the timbre cards and the tone name invisible */
-  @keyframes quillCardIn { from { transform: translateY(8px); } to { transform: none; } }
-  .tonecard { position: relative; animation: quillCardIn .4s var(--qe) both; transition: transform .18s var(--qe), filter .18s; }
-  .tonecard:hover { transform: translateY(-2px); filter: brightness(1.07); }
-  .tact { position: absolute; top: 3px; right: 3px; display: flex; gap: 3px; opacity: 0;
-          transition: opacity .15s; z-index: 2; }
-  .tonecard:hover .tact { opacity: 1; }
-  .ta { width: 16px; height: 16px; border-radius: 4px; background: rgba(12,10,7,.72); color: #cdc3a8;
-        font-size: 10px; line-height: 15px; text-align: center; cursor: pointer;
-        border: 1px solid rgba(201,168,106,.35); font-family: 'Spline Sans Mono', monospace; }
-  .ta:hover { background: rgba(40,34,24,.92); color: #f0e6cc; }
-  .ta.tdel.armed { background: #a13a2b; color: #fff; border-color: #7e2d20; }
-  .tonewrap { display: flex; flex-wrap: wrap; gap: 9px; max-height: 152px; overflow-y: auto;
-              padding: 2px 2px 4px 0; flex: 0 1 auto; min-height: 76px; }
-  .tgrp { font-family: 'Spline Sans Mono', monospace; font-size: 8.5px; letter-spacing: .14em; color: #7d7259; margin: 0 0 6px; cursor: help; }
-  .bdel { flex: none; margin-left: 8px; opacity: .55; }
-  .bdel:hover { opacity: 1; }
-  .capcol { scrollbar-width: thin; }
-  .capcol::-webkit-scrollbar { width: 6px; }
-  .capcol::-webkit-scrollbar-thumb { background: rgba(176,141,79,.3); border-radius: 3px; }
-  .tonewrap::-webkit-scrollbar { width: 6px; }
-  .tonewrap::-webkit-scrollbar-thumb { background: rgba(176,141,79,.35); border-radius: 3px; }
-  .tonewrap::-webkit-scrollbar-thumb:hover { background: rgba(176,141,79,.55); }
-  .tonewrap::-webkit-scrollbar-track { background: rgba(232,224,205,.04); border-radius: 3px; }
-  .tonecard > div:first-child { transition: border-color .25s var(--qe), box-shadow .25s var(--qe); }
-  @keyframes quillNameIn { from { transform: translateY(5px); letter-spacing: .06em; } to { transform: none; } }
-  #quillToneName.nameSwap { animation: quillNameIn .5s var(--qe); }
-  #quillToneCard { position: relative; overflow: hidden; }
-  #quillToneCard::after { content: ""; position: absolute; top: 0; left: 0; height: 100%; width: 45%; z-index: 2;
-    background: linear-gradient(100deg, transparent, rgba(255,250,235,.35), transparent);
-    transform: translateX(-220%) skewX(-16deg); pointer-events: none; }
-  #quillToneCard.sweepGo::after { animation: qsweep .9s var(--qe); }
-</style>
-</helmet>
+<div id="app">
+<div id="stage" ref="{{ scalerRef }}">
 
-<div ref="{{ scalerRef }}" style="width:1440px;height:900px;transform-origin:center center;position:relative;">
-  <div style="position:absolute;inset:0;background:#dedbd2;border-radius:10px;overflow:hidden;box-shadow:0 40px 120px rgba(0,0,0,.55);display:flex;flex-direction:column;font-family:'Cormorant Garamond',serif;color:#23201a;">
-
-    <!-- ================= TOP BAR ================= -->
-    <div style="height:62px;flex:none;display:flex;align-items:center;gap:18px;padding:0 22px;background:#16140f;color:#e8e0cd;border-bottom:1px solid rgba(176,141,79,.22);">
-      <div style="display:flex;align-items:center;gap:13px;">
-        <div style="width:34px;height:34px;position:relative;display:flex;align-items:center;justify-content:center;">
-          <img src="assets/q_gold.png" width="30" height="30" style="display:block;" alt="Q">
-        </div>
-        <div style="font-family:'Cormorant SC',serif;font-size:21px;letter-spacing:.42em;font-weight:500;color:#e8e0cd;padding-left:4px;">QUILL</div>
-      </div>
-      <div style="width:1px;height:26px;background:rgba(176,141,79,.25);"></div>
-      <div style="display:flex;align-items:center;gap:9px;background:rgba(232,224,205,.05);border:1px solid rgba(176,141,79,.22);border-radius:6px;padding:6px 14px 5px;min-width:240px;">
-        <span style="font-size:10px;letter-spacing:.18em;color:#9a8a63;font-family:'Spline Sans Mono',monospace;">NOW</span>
-        <span id="quillPresetName" title="What you hear: a timbre (what it sounds like) played with a behavior (how it is played). The keys and the piano roll use the same pair." style="font-size:17px;color:#e8e0cd;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ pairStr }}</span>
-        <span style="font-family:'Spline Sans Mono',monospace;font-size:9px;letter-spacing:.08em;color:#7d7259;white-space:nowrap;">{{ liveNote }}</span>
-      </div>
-      <div style="flex:1;"></div>
-      <div style="font-family:'Italianno',cursive;font-size:24px;color:#c9a86a;line-height:1;padding-bottom:4px;">Capture · Preserve · Transform</div>
-      <div style="flex:1;"></div>
-      <div class="qbtn qshine" onClick="{{ openSettings }}" title="MIDI / Audio devices" style="display:flex;align-items:center;gap:7px;cursor:pointer;font-family:'Spline Sans Mono',monospace;font-size:11px;color:#9a8a63;">
-        <span ref="{{ midiDotRef }}" style="width:7px;height:7px;border-radius:50%;background:#6fae7a;box-shadow:0 0 7px #6fae7a;"></span>
-        <span>MIDI · LIVE</span>
-      </div>
-      <div style="width:1px;height:24px;background:rgba(176,141,79,.25);margin-left:4px;"></div>
-      <div style="display:flex;align-items:center;gap:10px;">
-        <div class="qbtn qshine" onClick="{{ openSettings }}" title="Settings" style="width:32px;height:32px;border-radius:7px;border:1px solid rgba(176,141,79,.28);display:flex;align-items:center;justify-content:center;cursor:pointer;" style-hover="background:rgba(232,224,205,.07);">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#c9a86a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"></path></svg>
-        </div>
-      </div>
+  <header class="bar">
+    <img class="mark" src="assets/q_gold.png" alt="">
+    <div class="wordmark">QUILL</div>
+    <div class="rule"></div>
+    <div class="pair" role="group" aria-label="Timbre and behavior">
+      <button class="pick" id="pickTone" aria-haspopup="listbox"><small>Timbre</small><b></b><i class="kind"></i></button>
+      <button id="swap" aria-label="Swap the two recordings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h17l-4-4M21 16H4l4 4"/></svg></button>
+      <button class="pick" id="pickHand" aria-haspopup="listbox"><small>Behavior</small><b></b></button>
     </div>
+    <div class="motto">Capture • Preserve • Transform</div>
+    <button class="barbtn" id="quillSwap" aria-expanded="false" aria-controls="swapPanel" title="Phrase rendering, comparison of two recordings, model options and research layers">Advanced</button>
+    <button class="barbtn gear" id="openDevices" onClick="{{ openSettings }}" title="MIDI and audio devices" aria-label="MIDI and audio devices"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"></path></svg></button>
+  </header>
 
-    <!-- ================= BODY ================= -->
-    <sc-if value="{{ isPlay }}" hint-placeholder-val="{{ true }}">
-    <div style="flex:1;display:flex;flex-direction:column;min-height:0;">
-    <div style="flex:1;display:flex;min-height:0;">
+  <div class="body">
 
-      <!-- ---------- LEFT : CAPTURE (dark) ---------- -->
-      <div class="capcol" style="width:312px;flex:none;min-height:0;overflow-y:auto;background:linear-gradient(176deg,#16140f,#1d1a12);color:#e8e0cd;display:flex;flex-direction:column;border-right:1px solid rgba(176,141,79,.18);">
-        <div style="padding:16px 20px 0;display:flex;align-items:baseline;justify-content:space-between;">
-          <div style="font-family:'Cormorant SC',serif;letter-spacing:.26em;font-size:13px;color:#c9a86a;">CAPTURE</div>
-          <div style="font-size:13px;font-style:italic;color:#7d7259;">the colour-pick</div>
-        </div>
-        <div style="padding:4px 20px 0;font-size:14px;color:#897f66;line-height:1.35;">Draw any sound. Quill keeps its colour.</div>
-
-        <!-- Try it: one-click glass × violin demo -->
-        <div style="padding:8px 20px 0;">
-          <div class="qbtn qshine" onClick="{{ tryDemo }}" title="Hear it: glass timbre × violin behavior — one click" style="display:flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;background:rgba(111,174,122,.12);border:1px solid rgba(111,174,122,.35);border-radius:7px;padding:8px 0;transition:background .15s;">
-            <svg width="13" height="13" viewBox="0 0 24 24"><path d="M7 4 L20 12 L7 20 Z" fill="#6fae7a"></path></svg>
-            <span style="font-family:'Spline Sans Mono',monospace;font-size:11px;letter-spacing:.08em;color:#6fae7a;">TRY IT · glass × violin</span>
-          </div>
-        </div>
-
-        <!-- wax-seal record -->
-        <div style="display:flex;flex-direction:column;align-items:center;padding:8px 0 6px;">
-          <div class="qbtn quillBreathe sealbtn" ref="{{ recBtnRef }}" onClick="{{ toggleCapture }}" style="width:88px;height:88px;border-radius:50%;cursor:pointer;position:relative;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 38% 32%,#caa86b,#9a7c40 62%,#6f5a2e);box-shadow:0 8px 20px rgba(0,0,0,.5),inset 0 2px 4px rgba(255,240,200,.4),inset 0 -5px 9px rgba(60,40,15,.55);">
-            <img src="assets/q_ink.png" width="53" height="53" style="display:block;opacity:.92;" alt="Q">
-          </div>
-          <div ref="{{ recLabelRef }}" style="margin-top:13px;font-family:'Spline Sans Mono',monospace;font-size:11px;letter-spacing:.12em;color:#9a8a63;">PRESS TO CAPTURE · ≤ 60 s</div>
-          <div style="margin-top:5px;font-size:13px;color:#7d7259;" title="You can also drag an audio file onto the window.">one note → tone · a phrase → tone + behavior</div>
-        </div>
-
-        <!-- source waveform -->
-        <div style="margin:2px 20px 0;">
-          <div style="display:flex;justify-content:space-between;font-family:'Spline Sans Mono',monospace;font-size:9px;letter-spacing:.1em;color:#7d7259;margin-bottom:5px;">
-            <span>SOURCE</span><span id="quillSrcF0" ref="{{ f0Ref }}">f₀ — · —</span>
-          </div>
-          <canvas ref="{{ srcCanvasRef }}" width="544" height="80" style="width:100%;height:40px;display:block;background:rgba(0,0,0,.22);border:1px solid rgba(176,141,79,.16);border-radius:4px;"></canvas>
-        </div>
-
-        <!-- harmonic / noise read -->
-
-        <!-- tone colour card -->
-        <div style="margin:12px 20px 0;">
-          <div style="font-family:'Spline Sans Mono',monospace;font-size:9px;letter-spacing:.1em;color:#7d7259;margin-bottom:6px;">TONE · COLOUR</div>
-          <div id="quillToneCard" style="position:relative;border-radius:6px;overflow:hidden;border:1px solid rgba(176,141,79,.25);">
-            <canvas ref="{{ toneCanvasRef }}" width="544" height="108" style="width:100%;height:54px;display:block;"></canvas>
-            <div id="quillToneName" style="position:absolute;left:11px;bottom:8px;font-family:'Cormorant Garamond',serif;font-style:italic;font-size:20px;color:rgba(255,250,238,.94);text-shadow:0 1px 5px rgba(0,0,0,.6);">Synth Pad</div>
-            <div id="quillToneSub" style="position:absolute;right:10px;top:8px;display:none;font-family:'Spline Sans Mono',monospace;font-size:9px;letter-spacing:.08em;color:rgba(255,250,238,.9);text-shadow:0 1px 4px rgba(0,0,0,.65);"></div>
-          </div>
-        </div>
-
-        <!-- capture entries: refine last take / pull from a song; the seal button is the only entry for a new recording -->
-        <div style="margin:10px 20px 0;display:flex;gap:9px;">
-          <div class="qbtn qshine" onClick="{{ goRefine }}" title="Refine the last capture — octave, band focus, wave span" style="flex:1;display:flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;background:rgba(232,224,205,.06);border:1px solid rgba(176,141,79,.28);border-radius:7px;padding:9px 0;">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#c9a86a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"></path><path d="M21 3v6h-6"></path></svg>
-            <span style="font-family:'Spline Sans Mono',monospace;font-size:11px;letter-spacing:.08em;color:#cdc3a8;">REFINE</span>
-          </div>
-          <div class="qbtn qshine" onClick="{{ goSong }}" title="Pull one instrument out of a full song" style="flex:1.15;display:flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;background:radial-gradient(circle at 40% 30%,#caa86b,#9a7c40 70%);border-radius:7px;padding:9px 0;box-shadow:0 3px 9px rgba(0,0,0,.4),inset 0 1px 1px rgba(255,240,200,.4);">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#1a1208" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>
-            <span style="font-family:'Spline Sans Mono',monospace;font-size:11px;letter-spacing:.08em;color:#1a1208;font-weight:500;">FROM A SONG</span>
-          </div>
-        </div>
-
-        <div style="flex:1;"></div>
-
-        <!-- timbre library: built-in instruments first, then the user's own captures (only those can be renamed or deleted) -->
-        <div style="padding:9px 20px 9px;margin-top:6px;border-top:1px solid rgba(176,141,79,.14);flex:none;display:flex;flex-direction:column;">
-          <div style="display:flex;align-items:baseline;gap:9px;margin-bottom:7px;">
-            <span style="font-family:'Cormorant SC',serif;letter-spacing:.22em;font-size:12px;color:#c9a86a;">TIMBRE</span>
-            <span style="font-size:13px;font-style:italic;color:#7d7259;">what it sounds like</span>
-          </div>
-          <div class="tgrp" title="Instruments that ship with Quill. They cannot be renamed or deleted.">BUILT-IN</div>
-          <div class="tonewrap" style="max-height:none;min-height:0;overflow:visible;">
-            <sc-for list="{{ paletteBuiltin }}" as="c" hint-placeholder-count="4">
-              <div class="tonecard" onClick="{{ pickTone }}" data-tname="{{ c.tname }}" data-tid="{{ c.tid }}" title="{{ c.tip }}" style="flex:none;width:60px;cursor:pointer;text-align:center;animation-delay:{{ c.dly }};">
-                <div style="width:60px;height:34px;border-radius:6px;background:{{ c.css }};border:{{ c.bw }} solid {{ c.bcol }};box-shadow:inset 0 1px 1px rgba(255,255,255,.55),inset 0 -3px 6px rgba(0,0,0,.22),0 2px 6px rgba(0,0,0,.42);"></div>
-                <div style="margin-top:4px;font-size:10px;color:{{ c.lcol }};font-weight:500;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ c.label }}</div>
-                <div class="ttag" style="font-family:'Spline Sans Mono',monospace;font-size:8px;letter-spacing:.06em;color:{{ c.tagCol }};margin-top:1px;height:10px;">{{ c.tag }}</div>
+    <!-- ---------- LEFT: capture and timbre ---------- -->
+    <aside class="col left">
+      <div class="head"><h2>Capture</h2><em>the colour-pick</em></div>
+      <button id="seal" ref="{{ recBtnRef }}" onClick="{{ toggleCapture }}" aria-label="Record a sound" title="Capture one instrument, one note at a time. Overlapping pitches can confuse the pitch tracker."><img src="assets/q_ink.png" alt=""></button>
+      <div class="seal-label" ref="{{ recLabelRef }}" role="status">PRESS TO CAPTURE · ≤ 60 s</div>
+      <div class="cap"><span>Source</span><span id="quillSrcF0">f₀ –</span></div>
+      <canvas class="source" ref="{{ srcCanvasRef }}"></canvas>
+      <div class="cap"><span>Tone · colour</span><span id="toneCap"></span></div>
+      <div id="quillToneCard"><canvas ref="{{ toneCanvasRef }}"></canvas><svg id="toneHarm" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d=""></path></svg><div id="quillToneName">Synth Pad</div></div>
+      <div class="two">
+        <button class="dark" id="openCapture" onClick="{{ goCapture }}" title="Fine editing in the Capture window: span, octave, filter, noise, DDSP training"><svg viewBox="0 0 24 24"><path d="M14 4h6v6m0-6L10 14M11 5H4v15h15v-7"/></svg>Open Capture</button>
+        <button class="gold" id="fromSong" onClick="{{ goSong }}" title="Pull one instrument out of a full song"><svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>From a song</button>
+      </div>
+      <div class="library">
+        <div class="head"><h2>Timbre</h2><em class="near">what it sounds like</em></div>
+        <div class="grp">Built-in</div>
+        <div class="cards">
+          <sc-for list="{{ paletteBuiltin }}" as="c" hint-placeholder-count="4">
+              <div class="tonecard" data-on="{{ c.on }}" data-id="{{ c.id }}" title="{{ c.tip }}">
+                <button class="swatch" onClick="{{ c.pick }}" aria-pressed="{{ c.on }}" aria-label="{{ c.aria }}" style="background:{{ c.css }}"></button>
+                <div class="nm">{{ c.label }}</div><div class="kind" data-kind="{{ c.kind }}">{{ c.kind }}</div>
               </div>
-            </sc-for>
-          </div>
-          <div style="display:flex;align-items:center;gap:8px;margin:7px 0 6px;">
-            <span class="tgrp" style="margin:0;" title="Tones you captured and saved. Hover a card to rename or delete it.">MINE</span>
-            <div style="flex:1;"></div>
-            <input id="quillToneInput" ref="{{ toneNameRef }}" placeholder="name…" style="width:98px;background:rgba(232,224,205,.06);border:1px solid rgba(176,141,79,.28);border-radius:5px;padding:4px 8px;color:#e8e0d0;font-size:11px;font-family:'Spline Sans Mono',monospace;outline:none;" />
-            <span class="qbtn qshine" onClick="{{ saveTone }}" title="Save the captured tone under this name" style="flex:none;white-space:nowrap;cursor:pointer;font-family:'Spline Sans Mono',monospace;font-size:10px;color:#1a1208;background:radial-gradient(circle at 40% 30%,#caa86b,#9a7c40 70%);padding:5px 11px;border-radius:5px;">+ Save</span>
-          </div>
-          <div class="tonewrap" style="max-height:64px;min-height:0;">
-            <sc-for list="{{ paletteMine }}" as="c" hint-placeholder-count="0">
-              <div class="tonecard" onClick="{{ pickTone }}" data-tname="{{ c.tname }}" data-tid="{{ c.tid }}" title="{{ c.tip }}" style="flex:none;width:60px;cursor:pointer;text-align:center;animation-delay:{{ c.dly }};">
-                <div class="tact" style="display:{{ c.actDisp }};">
-                  <span class="ta" onClick="{{ renTone }}" data-tname="{{ c.tname }}" title="Rename">✎</span>
-                  <span class="ta tdel" onClick="{{ delTone }}" data-tname="{{ c.tname }}" title="Delete (click twice)">×</span>
-                </div>
-                <div style="width:60px;height:34px;border-radius:6px;background:{{ c.css }};border:{{ c.bw }} solid {{ c.bcol }};box-shadow:inset 0 1px 1px rgba(255,255,255,.55),inset 0 -3px 6px rgba(0,0,0,.22),0 2px 6px rgba(0,0,0,.42);"></div>
-                <div style="margin-top:4px;font-size:10px;color:{{ c.lcol }};font-weight:500;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ c.label }}</div>
-                <div class="ttag" style="font-family:'Spline Sans Mono',monospace;font-size:8px;letter-spacing:.06em;color:{{ c.tagCol }};margin-top:1px;height:10px;">{{ c.tag }}</div>
+          </sc-for>
+        </div>
+        <form class="save" id="saveForm"><span class="grp">Mine</span><input id="quillToneInput" class="field" aria-label="Recording name" placeholder="name…" spellcheck="false"><button class="gold" title="Save the timbre and the behavior of the last recording">Save both</button></form>
+        <div class="cards mine" id="mine">
+          <sc-for list="{{ paletteMine }}" as="c" hint-placeholder-count="0">
+              <div class="tonecard" data-on="{{ c.on }}" data-id="{{ c.id }}" title="{{ c.tip }}">
+                <button class="swatch" onClick="{{ c.pick }}" aria-pressed="{{ c.on }}" aria-label="{{ c.aria }}" style="background:{{ c.css }}"></button>
+                <div class="tact" style="display:{{ c.actDisp }}"><button onClick="{{ c.ren }}" title="Rename" aria-label="Rename">✎</button><button class="del" onClick="{{ c.del }}" title="Delete. Click twice." aria-label="Delete">×</button></div>
+                <div class="nm">{{ c.label }}</div><div class="kind" data-kind="{{ c.kind }}">{{ c.kind }}</div>
               </div>
-            </sc-for>
-            <div style="display:{{ mineEmptyDisp }};font-size:13px;font-style:italic;color:#6a6353;line-height:1.3;padding:2px 0 4px;">Nothing saved yet. Capture a sound, name it, save.</div>
-          </div>
+          </sc-for>
+          <p style="display:{{ mineEmptyDisp }}">Capture a sound, name it, save.</p>
         </div>
       </div>
+    </aside>
 
-      <!-- ---------- CENTER : SYNTH (cream) ---------- -->
-      <div style="flex:1;min-width:0;display:flex;flex-direction:column;padding:13px 18px 8px;gap:11px;">
-
-        <!-- TRANSPORT (cream bar) -->
-        <div style="flex:none;height:54px;display:flex;align-items:center;gap:16px;padding:0 14px;background:#ece8df;border:1px solid rgba(40,34,24,.16);border-radius:7px;box-shadow:0 1px 2px rgba(0,0,0,.05);">
-          <!-- transport buttons -->
-          <div style="display:flex;align-items:center;gap:8px;">
-            <div class="qbtn" onClick="{{ tRec }}" title="Record take" style="width:36px;height:36px;border-radius:50%;background:radial-gradient(circle at 50% 32%,#3a352c,#211e17);box-shadow:0 0 0 1px #0c0a07,0 0 0 2px rgba(120,110,92,.4),0 2px 5px rgba(0,0,0,.35),inset 0 1px 2px rgba(255,240,210,.18);display:flex;align-items:center;justify-content:center;cursor:pointer;">
-              <svg width="14" height="14" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" fill="{{ recCol }}"></circle></svg>
-            </div>
-            <div class="qbtn" onClick="{{ tPlay }}" title="Play" style="width:40px;height:40px;border-radius:50%;background:radial-gradient(circle at 50% 32%,#caa86b,#9a7c40 70%);box-shadow:0 0 0 1px #0c0a07,0 0 0 2px #5e4a26,0 2px 6px rgba(0,0,0,.4),inset 0 1px 2px rgba(255,240,210,.5);display:flex;align-items:center;justify-content:center;cursor:pointer;">
-              <svg width="15" height="15" viewBox="0 0 24 24"><path d="M7 4 L20 12 L7 20 Z" fill="{{ playCol }}"></path></svg>
-            </div>
-            <div class="qbtn" onClick="{{ tStop }}" title="Stop" style="width:36px;height:36px;border-radius:50%;background:radial-gradient(circle at 50% 32%,#3a352c,#211e17);box-shadow:0 0 0 1px #0c0a07,0 0 0 2px rgba(120,110,92,.4),0 2px 5px rgba(0,0,0,.35),inset 0 1px 2px rgba(255,240,210,.18);display:flex;align-items:center;justify-content:center;cursor:pointer;">
-              <svg width="12" height="12" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="#d8cdb1"></rect></svg>
-            </div>
-          </div>
-          <div style="width:1px;height:26px;background:rgba(40,34,24,.14);"></div>
-          <!-- tempo -->
-          <div style="display:flex;align-items:center;gap:9px;">
-            <span style="font-family:'Spline Sans Mono',monospace;font-size:9px;letter-spacing:.14em;color:#8a7c5a;">TEMPO</span>
-            <span class="qbtn" onClick="{{ tempoDown }}" style="font-family:'Spline Sans Mono',monospace;font-size:16px;color:#9a7c40;cursor:pointer;padding:2px 4px;">◂</span>
-            <span style="font-family:'Cormorant Garamond',serif;font-size:22px;color:#23201a;line-height:1;min-width:62px;text-align:center;">{{ tempoStr }}</span>
-            <span class="qbtn" onClick="{{ tempoUp }}" style="font-family:'Spline Sans Mono',monospace;font-size:16px;color:#9a7c40;cursor:pointer;padding:2px 4px;">▸</span>
-            <span style="font-family:'Spline Sans Mono',monospace;font-size:9px;color:#8a7c5a;">BPM</span>
-          </div>
-          <div style="width:1px;height:26px;background:rgba(40,34,24,.14);"></div>
-          <!-- time signature -->
-          <div style="display:flex;align-items:center;gap:8px;">
-            <span style="font-family:'Spline Sans Mono',monospace;font-size:9px;letter-spacing:.14em;color:#8a7c5a;">TIME</span>
-            <span class="qbtn qshine" onClick="{{ cycleSig }}" title="Time signature (click to cycle)" style="cursor:pointer;font-family:'Cormorant Garamond',serif;font-size:19px;color:#23201a;line-height:1;padding:3px 9px;border:1px solid rgba(40,34,24,.22);border-radius:6px;">{{ tsigStr }}</span>
-          </div>
-          <div style="width:1px;height:26px;background:rgba(40,34,24,.14);"></div>
-          <!-- toggles -->
-          <div style="display:flex;align-items:center;gap:7px;font-family:'Spline Sans Mono',monospace;font-size:10px;letter-spacing:.06em;">
-            <span class="qbtn qshine" onClick="{{ toggleMetro }}" style="cursor:pointer;padding:5px 11px;border-radius:6px;border:1px solid rgba(40,34,24,.2);color:{{ metroCol }};">METRO</span>
-            <span class="qbtn qshine" onClick="{{ toggleCountin }}" style="cursor:pointer;padding:5px 11px;border-radius:6px;border:1px solid rgba(40,34,24,.2);color:{{ countinCol }};">COUNT-IN</span>
-            <span class="qbtn qshine" onClick="{{ toggleLoop }}" style="cursor:pointer;padding:5px 11px;border-radius:6px;border:1px solid rgba(40,34,24,.2);color:{{ loopCol }};">LOOP</span>
-          </div>
-          <div style="flex:1;"></div>
-        </div>
-
-        <!-- PIANO ROLL (editable MIDI piano roll; logic in ./pianoroll.js) -->
-        <div style="flex:none;height:212px;border-radius:8px;background:linear-gradient(170deg,#1a1810,#222016);position:relative;overflow:hidden;box-shadow:inset 0 2px 14px rgba(0,0,0,.5);border:1px solid rgba(176,141,79,.2);display:flex;flex-direction:column;">
-          <div style="flex:none;display:flex;align-items:center;gap:8px;padding:6px 12px 3px;">
-            <span style="font-family:'Cormorant SC',serif;letter-spacing:.24em;font-size:12px;color:#c9a86a;">PIANO ROLL</span>
-            <span style="font-family:'Spline Sans Mono',monospace;font-size:8.5px;letter-spacing:.04em;color:#7d7259;">play keyboard / MIDI to record</span>
-            <div style="flex:1;"></div>
-            <span id="prClear" style="cursor:pointer;font-family:'Spline Sans Mono',monospace;font-size:10px;letter-spacing:.05em;color:#cdc3a8;padding:4px 10px;border:1px solid rgba(176,141,79,.3);border-radius:5px;">Clear</span>
-            <span id="prPair" title="The piano roll renders with the current timbre × behavior. With no behavior library selected it uses the timbre's own; a captured tone uses Violin." style="font-family:'Spline Sans Mono',monospace;font-size:9.5px;letter-spacing:.04em;color:#7ec8c9;padding:4px 10px;border:1px solid rgba(126,200,201,.35);border-radius:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px;">{{ rollPairStr }}</span>
-            <span id="prImport" title="Import a .wav as a custom behavior library (extracts style → trajectory bank)" style="cursor:pointer;font-family:'Spline Sans Mono',monospace;font-size:10px;letter-spacing:.05em;color:#9a8a63;padding:4px 10px;border:1px solid rgba(176,141,79,.2);border-radius:5px;">+ Style</span>
-            <span id="prMidi" title="Save as standard MIDI file (.mid — opens in any DAW)" style="cursor:pointer;font-family:'Spline Sans Mono',monospace;font-size:10px;letter-spacing:.05em;color:#cdc3a8;padding:4px 10px;border:1px solid rgba(176,141,79,.3);border-radius:5px;">⤓ MIDI</span>
-            <span id="prWav" title="Export audio (rendered offline with the current tone)" style="cursor:pointer;font-family:'Spline Sans Mono',monospace;font-size:10px;letter-spacing:.05em;color:#cdc3a8;padding:4px 10px;border:1px solid rgba(176,141,79,.3);border-radius:5px;">⤓ WAV</span>
-          </div>
-          <div style="flex:1;position:relative;min-height:0;z-index:30;">
-            <canvas id="prCanvas" style="position:absolute;inset:0;width:100%;height:100%;display:block;cursor:default;touch-action:none;"></canvas>
-          </div>
-        </div>
-
-        <!-- synth module row -->
-        <div style="flex:1;display:flex;flex-direction:column;gap:13px;min-height:0;">
-
-         <!-- ROW 1 : FILTER + AMP -->
-         <div style="flex:1.18;display:flex;gap:13px;min-height:0;">
-
-          <!-- FILTER -->
-          <div style="flex:1.05;min-width:0;overflow:hidden;background:#ece8df;border:1px solid rgba(40,34,24,.16);border-radius:7px;padding:13px 15px;display:flex;flex-direction:column;box-shadow:0 1px 2px rgba(0,0,0,.05);">
-            <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:4px;">
-              <span style="font-family:'Cormorant SC',serif;letter-spacing:.2em;font-size:13px;color:#9a7c40;">FILTER</span>
-              <span style="font-size:13px;font-style:italic;color:#9a8a63;">tone</span>
-            </div>
-            <div style="display:flex;gap:14px;flex:1;min-height:0;margin-top:8px;">
-              <!-- knobs column (left) -->
-              <div style="flex:none;display:flex;flex-direction:column;justify-content:center;gap:10px;">
-                <div data-knob="brightness" style="text-align:center;cursor:default;">
-                  <div ref="{{ k_brightness }}" onPointerDown="{{ knobDown }}" data-knob="brightness" style="width:40px;height:40px;border-radius:50%;background:radial-gradient(circle at 50% 30%,rgba(255,246,224,.16),rgba(255,246,224,0) 50%),conic-gradient(from 0deg,#34302a,#47423a,#272320,#47423a,#2b2722,#1b1814,#47423a,#272320,#34302a),#2a2620;box-shadow:0 0 0 1.5px #0c0a07,0 0 0 3.5px #3b3e44,0 0 0 4.5px rgba(176,186,194,.5),0 5px 11px rgba(0,0,0,.5),inset 0 2px 3px rgba(255,240,210,.2),inset 0 -5px 9px rgba(0,0,0,.6);position:relative;margin:0 auto;">
-                    <div ref="{{ n_brightness }}" style="position:absolute;left:50%;top:4px;width:2.5px;height:13px;background:linear-gradient(#f3dca0,#c79a4e);border-radius:2px;box-shadow:0 0 4px rgba(243,220,160,.6);transform-origin:50% 16px;transform:translateX(-50%) rotate(0deg);"></div>
-                  </div>
-                  <div style="margin-top:3px;font-size:13px;line-height:1.15;color:#23201a;">Brightness</div>
-                  <div ref="{{ v_brightness }}" style="font-family:'Spline Sans Mono',monospace;font-size:10px;line-height:1.1;color:#9a8a63;">+0.0</div>
-                </div>
-                <div data-knob="noise" style="text-align:center;cursor:default;">
-                  <div ref="{{ k_noise }}" onPointerDown="{{ knobDown }}" data-knob="noise" style="width:40px;height:40px;border-radius:50%;background:radial-gradient(circle at 50% 30%,rgba(255,246,224,.16),rgba(255,246,224,0) 50%),conic-gradient(from 0deg,#34302a,#47423a,#272320,#47423a,#2b2722,#1b1814,#47423a,#272320,#34302a),#2a2620;box-shadow:0 0 0 1.5px #0c0a07,0 0 0 3.5px #3b3e44,0 0 0 4.5px rgba(176,186,194,.5),0 5px 11px rgba(0,0,0,.5),inset 0 2px 3px rgba(255,240,210,.2),inset 0 -5px 9px rgba(0,0,0,.6);position:relative;margin:0 auto;">
-                    <div ref="{{ n_noise }}" style="position:absolute;left:50%;top:4px;width:2.5px;height:13px;background:linear-gradient(#f3dca0,#c79a4e);border-radius:2px;box-shadow:0 0 4px rgba(243,220,160,.6);transform-origin:50% 16px;transform:translateX(-50%) rotate(0deg);"></div>
-                  </div>
-                  <div style="margin-top:3px;font-size:13px;line-height:1.15;color:#23201a;">Air / Noise</div>
-                  <div ref="{{ v_noise }}" style="font-family:'Spline Sans Mono',monospace;font-size:10px;line-height:1.1;color:#9a8a63;">2%</div>
-                </div>
-              </div>
-              <!-- response curve (right) -->
-              <div style="flex:1;min-width:0;display:flex;flex-direction:column;">
-                <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px;">
-                  <span style="font-size:9px;font-family:'Spline Sans Mono',monospace;letter-spacing:.06em;color:#8a6c2e;font-weight:500;">FILTER RESPONSE · SPECTRAL TILT</span>
-                  <span style="font-size:9px;font-family:'Spline Sans Mono',monospace;color:#8a6c2e;font-weight:500;">12 dB/oct</span>
-                </div>
-                <div style="flex:1;min-height:0;position:relative;background:rgba(40,34,24,.05);border-radius:5px;border:1px solid rgba(40,34,24,.08);overflow:hidden;">
-                  <canvas ref="{{ tiltCanvasRef }}" width="560" height="320" style="position:absolute;inset:0;width:100%;height:100%;display:block;"></canvas>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- AMP ENV (ADSR) + TOUCH -->
-          <div style="flex:1.25;min-width:0;background:#ece8df;border:1px solid rgba(40,34,24,.16);border-radius:7px;padding:13px 15px;display:flex;flex-direction:column;box-shadow:0 1px 2px rgba(0,0,0,.05);">
-            <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px;">
-              <span style="font-family:'Cormorant SC',serif;letter-spacing:.2em;font-size:13px;color:#7a5e26;">AMP ENVELOPE · TOUCH</span>
-              <span style="font-size:13px;font-style:italic;color:#8a7a52;">ADSR · pick</span>
-            </div>
-            <div style="display:flex;gap:12px;flex:1;min-height:0;align-items:stretch;">
-              <canvas ref="{{ adsrCanvasRef }}" width="320" height="150" style="flex:1;min-width:0;width:auto;align-self:stretch;background:rgba(40,34,24,.05);border-radius:4px;"></canvas>
-              <div ref="{{ adsrFadersRef }}" style="flex:none;display:flex;gap:15px;align-items:flex-end;"></div>
-              <div style="flex:none;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:default;padding-left:6px;">
-                <div ref="{{ k_pick }}" onPointerDown="{{ knobDown }}" data-knob="pick" style="width:64px;height:64px;border-radius:50%;background:radial-gradient(circle at 50% 30%,rgba(255,246,224,.16),rgba(255,246,224,0) 50%),conic-gradient(from 0deg,#34302a,#47423a,#272320,#47423a,#2b2722,#1b1814,#47423a,#272320,#34302a),#2a2620;box-shadow:0 0 0 1.5px #0c0a07,0 0 0 3.5px #3b3e44,0 0 0 4.5px rgba(176,186,194,.5),0 5px 11px rgba(0,0,0,.5),inset 0 2px 3px rgba(255,240,210,.2),inset 0 -5px 9px rgba(0,0,0,.6);position:relative;margin:0 auto;">
-                  <div ref="{{ n_pick }}" style="position:absolute;left:50%;top:5px;width:2.5px;height:23px;background:linear-gradient(#f3dca0,#c79a4e);border-radius:2px;box-shadow:0 0 4px rgba(243,220,160,.6);transform-origin:50% 27px;transform:translateX(-50%) rotate(0deg);"></div>
-                </div>
-                <div style="margin-top:8px;font-size:14px;color:#2b261c;">Pick</div>
-                <div ref="{{ v_pick }}" style="font-family:'Spline Sans Mono',monospace;font-size:11px;color:#7a5e26;font-weight:500;">0.50</div>
-              </div>
-            </div>
-          </div>
-
-         </div>
-
-         <!-- ROW 2 : VOICE + LFO + MASTER -->
-         <div style="flex:0.86;display:flex;gap:13px;min-height:0;">
-
-          <!-- VOICE -->
-          <div style="flex:1;min-width:0;background:#ece8df;border:1px solid rgba(40,34,24,.16);border-radius:7px;padding:13px 15px;display:flex;flex-direction:column;box-shadow:0 1px 2px rgba(0,0,0,.05);">
-            <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px;">
-              <span style="font-family:'Cormorant SC',serif;letter-spacing:.2em;font-size:13px;color:#9a7c40;">VOICE</span>
-              <span style="display:flex;gap:6px;align-items:baseline;">
-                <span class="qbtn qshine" ref="{{ liveBehRef }}" onClick="{{ toggleLive }}" title="Live play articulation: rules (gesture interpreter), or driven by a behavior library — click to cycle" style="cursor:pointer;font-size:13px;font-style:italic;color:#9a7c40;border:1px solid rgba(138,109,48,.4);border-radius:11px;padding:1px 11px;">rules</span>
-                <span class="qbtn qshine" ref="{{ modeRef }}" onClick="{{ toggleMode }}" style="cursor:pointer;font-size:13px;font-style:italic;color:#9a7c40;border:1px solid rgba(138,109,48,.4);border-radius:11px;padding:1px 11px;">solo</span>
-              </span>
-            </div>
-            <div ref="{{ voiceGridRef }}" style="display:grid;grid-template-columns:repeat(8,1fr);gap:6px;margin:8px 0 8px;"></div>
-            <div style="display:flex;justify-content:space-between;font-size:13px;line-height:1.25;color:#23201a;">
-              <span>Polyphony</span><span style="font-family:'Spline Sans Mono',monospace;color:#9a7c40;">16</span>
-            </div>
-            <div style="display:flex;justify-content:space-between;font-size:13px;line-height:1.25;color:#23201a;margin-top:2px;">
-              <span>Stealing</span><span style="font-family:'Spline Sans Mono',monospace;color:#9a7c40;">oldest</span>
-            </div>
-          </div>
-
-          <!-- LFO · MOTION -->
-          <div style="flex:1;min-width:0;background:#ece8df;border:1px solid rgba(40,34,24,.16);border-radius:7px;padding:13px 15px;display:flex;flex-direction:column;box-shadow:0 1px 2px rgba(0,0,0,.05);">
-            <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px;">
-              <span style="font-family:'Cormorant SC',serif;letter-spacing:.2em;font-size:13px;color:#9a7c40;">LFO · MOTION</span>
-              <span style="font-size:13px;font-style:italic;color:#9a8a63;">vibrato</span>
-            </div>
-            <div style="display:flex;justify-content:space-around;flex:1;align-items:center;">
-              <div style="text-align:center;cursor:default;">
-                <div ref="{{ k_vibdepth }}" onPointerDown="{{ knobDown }}" data-knob="vibdepth" style="width:62px;height:62px;border-radius:50%;background:radial-gradient(circle at 50% 30%,rgba(255,246,224,.16),rgba(255,246,224,0) 50%),conic-gradient(from 0deg,#34302a,#47423a,#272320,#47423a,#2b2722,#1b1814,#47423a,#272320,#34302a),#2a2620;box-shadow:0 0 0 1.5px #0c0a07,0 0 0 3.5px #3b3e44,0 0 0 4.5px rgba(176,186,194,.5),0 5px 11px rgba(0,0,0,.5),inset 0 2px 3px rgba(255,240,210,.2),inset 0 -5px 9px rgba(0,0,0,.6);position:relative;margin:0 auto;">
-                  <div ref="{{ n_vibdepth }}" style="position:absolute;left:50%;top:5px;width:2.5px;height:22px;background:linear-gradient(#f3dca0,#c79a4e);border-radius:2px;box-shadow:0 0 4px rgba(243,220,160,.6);transform-origin:50% 26px;transform:translateX(-50%) rotate(0deg);"></div>
-                </div>
-                <div style="margin-top:8px;font-size:14px;color:#23201a;">Depth</div>
-                <div ref="{{ v_vibdepth }}" style="font-family:'Spline Sans Mono',monospace;font-size:11px;color:#9a8a63;">30 %</div>
-              </div>
-              <div style="text-align:center;cursor:default;">
-                <div ref="{{ k_vibrate }}" onPointerDown="{{ knobDown }}" data-knob="vibrate" style="width:62px;height:62px;border-radius:50%;background:radial-gradient(circle at 50% 30%,rgba(255,246,224,.16),rgba(255,246,224,0) 50%),conic-gradient(from 0deg,#34302a,#47423a,#272320,#47423a,#2b2722,#1b1814,#47423a,#272320,#34302a),#2a2620;box-shadow:0 0 0 1.5px #0c0a07,0 0 0 3.5px #3b3e44,0 0 0 4.5px rgba(176,186,194,.5),0 5px 11px rgba(0,0,0,.5),inset 0 2px 3px rgba(255,240,210,.2),inset 0 -5px 9px rgba(0,0,0,.6);position:relative;margin:0 auto;">
-                  <div ref="{{ n_vibrate }}" style="position:absolute;left:50%;top:5px;width:2.5px;height:22px;background:linear-gradient(#f3dca0,#c79a4e);border-radius:2px;box-shadow:0 0 4px rgba(243,220,160,.6);transform-origin:50% 26px;transform:translateX(-50%) rotate(0deg);"></div>
-                </div>
-                <div style="margin-top:8px;font-size:14px;color:#23201a;">Rate</div>
-                <div ref="{{ v_vibrate }}" style="font-family:'Spline Sans Mono',monospace;font-size:11px;color:#9a8a63;">5.4 Hz</div>
-              </div>
-            </div>
-          </div>
-
-          <!-- MASTER -->
-          <div style="flex:1.2;min-width:0;background:#ece8df;border:1px solid rgba(40,34,24,.16);border-radius:7px;padding:13px 15px;display:flex;flex-direction:column;box-shadow:0 1px 2px rgba(0,0,0,.05);">
-            <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px;">
-              <span style="font-family:'Cormorant SC',serif;letter-spacing:.2em;font-size:13px;color:#9a7c40;">MASTER</span>
-              <span style="font-size:13px;font-style:italic;color:#9a8a63;">output</span>
-            </div>
-            <div style="display:flex;align-items:center;gap:14px;flex:1;">
-              <div style="text-align:center;cursor:default;">
-                <div ref="{{ k_master }}" onPointerDown="{{ knobDown }}" data-knob="master" style="width:62px;height:62px;border-radius:50%;background:radial-gradient(circle at 50% 30%,rgba(255,246,224,.16),rgba(255,246,224,0) 50%),conic-gradient(from 0deg,#34302a,#47423a,#272320,#47423a,#2b2722,#1b1814,#47423a,#272320,#34302a),#2a2620;box-shadow:0 0 0 1.5px #0c0a07,0 0 0 3.5px #3b3e44,0 0 0 4.5px rgba(176,186,194,.5),0 5px 11px rgba(0,0,0,.5),inset 0 2px 3px rgba(255,240,210,.2),inset 0 -5px 9px rgba(0,0,0,.6);position:relative;margin:0 auto;">
-                  <div ref="{{ n_master }}" style="position:absolute;left:50%;top:5px;width:2.5px;height:22px;background:linear-gradient(#f3dca0,#c79a4e);border-radius:2px;box-shadow:0 0 4px rgba(243,220,160,.6);transform-origin:50% 26px;transform:translateX(-50%) rotate(0deg);"></div>
-                </div>
-                <div style="margin-top:8px;font-size:14px;color:#23201a;">Volume</div>
-                <div ref="{{ v_master }}" style="font-family:'Spline Sans Mono',monospace;font-size:11px;color:#9a8a63;">-6.0 dB</div>
-              </div>
-              <div style="flex:1;display:flex;flex-direction:column;gap:5px;margin-bottom:46px;">
-                <div style="font-size:9px;font-family:'Spline Sans Mono',monospace;letter-spacing:.06em;color:#a89c80;">OUTPUT · tanh soft-clip</div>
-                <div style="height:11px;border-radius:3px;background:rgba(40,34,24,.1);overflow:hidden;position:relative;">
-                  <div ref="{{ meterLRef }}" style="position:absolute;inset:0;width:30%;background:linear-gradient(90deg,#b06a72,#edafb8 60%,#f0d2c0);"></div>
-                </div>
-                <div style="height:11px;border-radius:3px;background:rgba(40,34,24,.1);overflow:hidden;position:relative;">
-                  <div ref="{{ meterRRef }}" style="position:absolute;inset:0;width:26%;background:linear-gradient(90deg,#b06a72,#edafb8 60%,#f0d2c0);"></div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-         </div>
-        </div>
+    <!-- ---------- CENTRE: the instrument ---------- -->
+    <main class="centre">
+      <div class="card transport">
+        <button class="round" id="record" title="Record MIDI" aria-label="Record MIDI"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/></svg></button>
+        <button class="round play" id="play" title="Play" aria-label="Play"><svg viewBox="0 0 24 24"><path d="M7 4 20 12 7 20z"/></svg></button>
+        <button class="round" id="stop" title="Stop" aria-label="Stop"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></button>
+        <div class="vr"></div>
+        <button class="step" onClick="{{ tempoDown }}" aria-label="Slower">◂</button>
+        <input id="tempo" type="number" min="40" max="240" step="1" aria-label="Tempo in beats per minute">
+        <button class="step" onClick="{{ tempoUp }}" aria-label="Faster">▸</button>
+        <span class="unit">BPM</span>
+        <div class="vr"></div>
+        <button class="chip sig" onClick="{{ cycleSig }}" title="Time signature. Click for the next one.">{{ tsigStr }}</button>
+        <button class="chip" onClick="{{ toggleMetro }}" aria-pressed="{{ metro }}">Metro</button>
+        <button class="chip" onClick="{{ toggleCountin }}" aria-pressed="{{ countin }}">Count-in</button>
+        <button class="chip" id="loop">Loop</button>
+        <span class="sp"></span>
+        <button class="chip" id="prOpen" title="Open a single-melody MIDI file">Open MIDI</button>
+        <button class="chip" id="prMidi" title="Save the notes as a MIDI file">Save MIDI</button>
+        <button class="chip" id="prWav" title="Render the phrase with the current pair" aria-label="Export WAV">WAV</button>
       </div>
 
-      <!-- ---------- RIGHT : PERFORMANCE ---------- -->
-      <div style="width:284px;flex:none;background:linear-gradient(184deg,#16140f,#1d1a12);border-left:1px solid rgba(176,141,79,.18);display:flex;flex-direction:column;padding:16px 18px 14px;">
-        <div style="display:flex;align-items:baseline;justify-content:space-between;">
-          <div style="font-family:'Cormorant SC',serif;letter-spacing:.22em;font-size:13px;color:#c9a86a;">ARTICULATION</div>
-          <div style="font-size:13px;font-style:italic;color:#897f66;">the hand</div>
+      <!-- editable piano roll; logic in ./pianoroll.js -->
+      <section class="roll" aria-label="Piano roll">
+        <div class="rollbar">
+          <h2>Piano roll</h2><span class="num" id="meter"></span><span class="sp"></span>
+          <button class="mini" id="prOriginal" hidden>Original take</button>
+          <button class="mini" id="useHand" title="Use the chosen behavior in Classic playback and WAV export" hidden>Use behavior</button>
+          <button class="route" id="prPair" title="How Play and Export WAV render the notes. Opens the phrase options.">{{ rollPairStr }}</button>
+          <button class="mini" onClick="{{ tryDemo }}" title="Load a short example phrase using available sounds">Demo</button>
+          <button class="mini" id="prClear">Clear</button>
         </div>
-        <div style="font-size:14px;color:#897f66;margin-top:2px;line-height:1.35;">No synth plays like a player. Quill does.</div>
+        <div class="grid"><canvas id="prCanvas" aria-label="Notes"></canvas><div id="rollEmpty">Record, open a MIDI file, or click to draw notes.</div></div>
+      </section>
 
-        <!-- live label -->
-        <div style="margin-top:15px;text-align:center;background:rgba(0,0,0,.28);border:1px solid rgba(176,141,79,.16);border-radius:7px;padding:16px 0 14px;box-shadow:inset 0 2px 10px rgba(0,0,0,.4);">
-          <div style="font-family:'Spline Sans Mono',monospace;font-size:9px;letter-spacing:.12em;color:#7d7259;">NOW PLAYING</div>
-          <div id="quillArtLabel" ref="{{ artLabelRef }}" style="font-family:'Cormorant Garamond',serif;font-style:italic;font-size:34px;color:#d8cdb1;margin-top:3px;line-height:1;">pluck</div>
-        </div>
-
-        <!-- articulation chips -->
-        <div style="display:flex;flex-wrap:wrap;gap:7px;margin-top:13px;" ref="{{ chipsRef }}"></div>
-
-        <!-- glide curve -->
-        <div style="margin-top:16px;">
-          <div style="font-family:'Spline Sans Mono',monospace;font-size:9px;letter-spacing:.1em;color:#9a8a63;margin-bottom:6px;">GLIDE · PITCH CURVE</div>
-          <canvas ref="{{ glideCanvasRef }}" width="496" height="112" style="width:100%;height:56px;display:block;background:#1a1810;border-radius:6px;"></canvas>
-        </div>
-
-        <!-- knobs: intensity / strum / glide-sens -->
-        <div style="margin-top:16px;display:flex;justify-content:space-between;">
-          <div style="text-align:center;cursor:default;">
-            <div ref="{{ k_artint }}" onPointerDown="{{ knobDown }}" data-knob="artint" style="width:58px;height:58px;border-radius:50%;background:radial-gradient(circle at 50% 30%,rgba(255,246,224,.16),rgba(255,246,224,0) 50%),conic-gradient(from 0deg,#34302a,#47423a,#272320,#47423a,#2b2722,#1b1814,#47423a,#272320,#34302a),#2a2620;box-shadow:0 0 0 1.5px #0c0a07,0 0 0 3.5px #3b3e44,0 0 0 4.5px rgba(176,186,194,.5),0 5px 11px rgba(0,0,0,.5),inset 0 2px 3px rgba(255,240,210,.2),inset 0 -5px 9px rgba(0,0,0,.6);position:relative;margin:0 auto;">
-              <div ref="{{ n_artint }}" style="position:absolute;left:50%;top:5px;width:2.5px;height:20px;background:linear-gradient(#f3dca0,#c79a4e);border-radius:2px;box-shadow:0 0 4px rgba(243,220,160,.6);transform-origin:50% 24px;transform:translateX(-50%) rotate(0deg);"></div>
-            </div>
-            <div style="margin-top:7px;font-size:13px;color:#cdc3a8;" title="How strongly the behavior shapes each note: vibrato depth, pitch movement, dynamics. ×1.0 plays the library as recorded.">Intensity</div>
-            <div ref="{{ v_artint }}" style="font-family:'Spline Sans Mono',monospace;font-size:10px;color:#9a8a63;">×1.0</div>
-          </div>
-          <div style="text-align:center;cursor:default;">
-            <div ref="{{ k_strum }}" onPointerDown="{{ knobDown }}" data-knob="strum" style="width:58px;height:58px;border-radius:50%;background:radial-gradient(circle at 50% 30%,rgba(255,246,224,.16),rgba(255,246,224,0) 50%),conic-gradient(from 0deg,#34302a,#47423a,#272320,#47423a,#2b2722,#1b1814,#47423a,#272320,#34302a),#2a2620;box-shadow:0 0 0 1.5px #0c0a07,0 0 0 3.5px #3b3e44,0 0 0 4.5px rgba(176,186,194,.5),0 5px 11px rgba(0,0,0,.5),inset 0 2px 3px rgba(255,240,210,.2),inset 0 -5px 9px rgba(0,0,0,.6);position:relative;margin:0 auto;">
-              <div ref="{{ n_strum }}" style="position:absolute;left:50%;top:5px;width:2.5px;height:20px;background:linear-gradient(#f3dca0,#c79a4e);border-radius:2px;box-shadow:0 0 4px rgba(243,220,160,.6);transform-origin:50% 24px;transform:translateX(-50%) rotate(0deg);"></div>
-            </div>
-            <div style="margin-top:7px;font-size:13px;color:#cdc3a8;">Strum</div>
-            <div ref="{{ v_strum }}" style="font-family:'Spline Sans Mono',monospace;font-size:10px;color:#9a8a63;">28 ms</div>
-          </div>
-          <div style="text-align:center;cursor:default;">
-            <div ref="{{ k_gsens }}" onPointerDown="{{ knobDown }}" data-knob="gsens" style="width:58px;height:58px;border-radius:50%;background:radial-gradient(circle at 50% 30%,rgba(255,246,224,.16),rgba(255,246,224,0) 50%),conic-gradient(from 0deg,#34302a,#47423a,#272320,#47423a,#2b2722,#1b1814,#47423a,#272320,#34302a),#2a2620;box-shadow:0 0 0 1.5px #0c0a07,0 0 0 3.5px #3b3e44,0 0 0 4.5px rgba(176,186,194,.5),0 5px 11px rgba(0,0,0,.5),inset 0 2px 3px rgba(255,240,210,.2),inset 0 -5px 9px rgba(0,0,0,.6);position:relative;margin:0 auto;">
-              <div ref="{{ n_gsens }}" style="position:absolute;left:50%;top:5px;width:2.5px;height:20px;background:linear-gradient(#f3dca0,#c79a4e);border-radius:2px;box-shadow:0 0 4px rgba(243,220,160,.6);transform-origin:50% 24px;transform:translateX(-50%) rotate(0deg);"></div>
-            </div>
-            <div style="margin-top:7px;font-size:13px;color:#cdc3a8;">Slide</div>
-            <div ref="{{ glideValRef }}" style="font-family:'Spline Sans Mono',monospace;font-size:10px;color:#9a7c40;">42 ms glide</div>
-          </div>
-        </div>
-        <div style="margin-top:14px;flex:1 1 auto;min-height:120px;display:flex;flex-direction:column;">
-          <div style="display:flex;align-items:baseline;gap:9px;margin-bottom:7px;">
-            <span style="font-family:'Cormorant SC',serif;letter-spacing:.22em;font-size:12px;color:#c9a86a;">BEHAVIOR</span>
-            <span style="font-size:13px;font-style:italic;color:#897f66;">how it is played</span>
-            <div style="flex:1;"></div>
-            <span id="quillBehCount" style="font-family:'Spline Sans Mono',monospace;font-size:9px;color:#7d7259;">{{ behCountStr }}</span>
-          </div>
-          <div class="behwrap" style="display:flex;flex-direction:column;gap:4px;flex:1 1 auto;min-height:0;overflow-y:auto;padding-right:2px;">
-            <sc-for list="{{ behaviors }}" as="b" hint-placeholder-count="3">
-              <div style="flex:none;">
-                <div class="tgrp" title="{{ b.headTip }}" style="display:{{ b.headDisp }};margin:{{ b.headMargin }};">{{ b.head }}</div>
-                <div onClick="{{ b.pick }}" title="{{ b.tip }}" data-sel="{{ b.selFlag }}" style="display:flex;align-items:center;background:{{ b.bg }};border:1px solid {{ b.border }};border-radius:6px;padding:3px 9px 3px 11px;cursor:pointer;">
-                  <span style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:'Cormorant Garamond',serif;font-style:italic;font-size:17px;color:{{ b.nameCol }};">{{ b.label }}</span>
-                  <span style="flex:none;font-family:'Spline Sans Mono',monospace;font-size:9px;color:{{ b.tagCol }};">{{ b.tag }}</span>
-                  <span class="ta tdel bdel" onClick="{{ b.del }}" title="Delete this library (click twice)" style="display:{{ b.delDisp }};">×</span>
-                </div>
-              </div>
-            </sc-for>
-          </div>
-        </div>
-        <div style="font-family:'Italianno',cursive;font-size:23px;color:#9a7c40;text-align:center;line-height:1.05;margin-top:10px;flex:none;">To transform is to compose.</div>
+      <div class="row upper">
+        <section class="card filter"><div class="head"><h2>Filter</h2><em id="filterScope">tone</em></div>
+          <div class="in"><div class="knobs"><div class="dial s"><div class="ring" ref="{{ k_brightness }}" onPointerDown="{{ knobDown }}" onKeyDown="{{ knobKey }}" data-knob="brightness" role="slider" tabindex="0" aria-label="Brightness"><i ref="{{ n_brightness }}"></i></div><b>Brightness</b><span class="num" ref="{{ v_brightness }}"></span></div><div class="dial s"><div class="ring" ref="{{ k_noise }}" onPointerDown="{{ knobDown }}" onKeyDown="{{ knobKey }}" data-knob="noise" role="slider" tabindex="0" aria-label="Air / Noise"><i ref="{{ n_noise }}"></i></div><b>Air / Noise</b><span class="num" ref="{{ v_noise }}"></span></div></div>
+          <div class="tilt-display"><div class="scale-title">Filter response · spectral tilt</div>
+          <canvas ref="{{ tiltCanvasRef }}" title="Illustration of the Instant brightness and air settings"></canvas></div></div></section>
+        <section class="card amp"><div class="head"><h2>Amp envelope · Touch</h2><button class="mini paper" id="releaseHint" hidden></button><em id="envScope">ADSR · pick</em><button id="keyRoute" class="mini paper" hidden></button><button class="mini paper" id="shapeReset" hidden title="Reset DDSP tone, touch and pitch controls">Reset</button></div>
+          <div class="in"><canvas ref="{{ adsrCanvasRef }}"></canvas><div class="faders" ref="{{ adsrFadersRef }}"></div><div class="dial"><div class="ring" ref="{{ k_pick }}" onPointerDown="{{ knobDown }}" onKeyDown="{{ knobKey }}" data-knob="pick" role="slider" tabindex="0" aria-label="Pick"><i ref="{{ n_pick }}"></i></div><b>Pick</b><span class="num" ref="{{ v_pick }}"></span></div></div></section>
       </div>
-    </div>
-
-    <!-- ================= KEYBOARD ================= -->
-    <div style="height:138px;flex:none;background:linear-gradient(180deg,#1d1a12,#141109);padding:11px 16px 0;position:relative;border-top:1px solid rgba(176,141,79,.22);">
-      <div ref="{{ keyboardRef }}" style="position:relative;height:96px;display:flex;gap:2px;"></div>
-    </div>
-    </div>
-    </sc-if>
-
-    <!-- ================= STATUS BAR ================= -->
-    <div style="height:34px;flex:none;background:#10100c;display:flex;align-items:center;gap:0;padding:0 18px;font-family:'Spline Sans Mono',monospace;font-size:10.5px;color:#9a8a63;letter-spacing:.04em;">
-      <span id="quillMidiDot" style="color:#8a6c2e;">●</span>
-      <span id="quillMidiName" title="MIDI map: velocity → level & brightness · pitch bend → pitch · CC1 → vibrato · CC64 → sustain" style="margin-left:7px;cursor:help;">MIDI IN · scanning…</span>
-      <span style="margin:0 14px;color:#3f3a2c;">│</span>
-      <span>LATENCY <b id="quillLat" style="color:#f3ead2;font-weight:600;">–</b> ms</span>
-      <span style="margin:0 14px;color:#3f3a2c;">│</span>
-      <span id="quillGuide" style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#cdc3a8;font-family:'Cormorant Garamond',serif;font-style:italic;font-size:14px;letter-spacing:0;">{{ guideStr }}</span>
-      <span style="color:#6fae7a;">◆</span><span id="quillEngine" style="margin-left:6px;">ENGINE · ♩ {{ tempoStr }} BPM</span>
-    </div>
-
-    <!-- ================= OVERLAYS ================= -->
-    <sc-if value="{{ anyOverlay }}" hint-placeholder-val="{{ false }}">
-    <div onClick="{{ closeOv }}" style="position:absolute;inset:0;background:rgba(12,10,7,.62);backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;z-index:50;">
-
-      <!-- SETTINGS · device panel -->
-      <sc-if value="{{ ovSettings }}" hint-placeholder-val="{{ false }}">
-      <div onClick="{{ stop }}" style="width:560px;max-height:80vh;display:flex;flex-direction:column;background:#15130e;border:1px solid rgba(201,168,106,.22);border-radius:14px;box-shadow:0 30px 80px rgba(0,0,0,.6);overflow:hidden;">
-        <div style="flex:none;display:flex;align-items:center;justify-content:space-between;padding:15px 20px;">
-          <span style="display:flex;align-items:baseline;gap:9px;"><span style="font-family:'Cormorant SC',serif;letter-spacing:.22em;font-size:15px;color:#c9a86a;">DEVICES</span><span style="font-family:'Cormorant Garamond',serif;font-style:italic;font-size:13px;color:#897f66;">route your sound</span></span>
-          <span style="display:flex;align-items:center;gap:9px;">
-            <span class="qbtn qshine" onClick="{{ rescanDevices }}" title="Rescan devices" style="cursor:pointer;font-family:'Spline Sans Mono',monospace;font-size:9px;letter-spacing:.08em;color:#9a7c40;border:1px solid rgba(176,141,79,.3);border-radius:5px;padding:4px 9px;">⟲ RESCAN</span>
-            <span class="qbtn qshine" onClick="{{ closeOv }}" style="cursor:pointer;font-family:'Spline Sans Mono',monospace;font-size:16px;color:#9a8a63;">✕</span>
-          </span>
-        </div>
-        <div style="flex:1;min-height:0;overflow-y:auto;padding:2px 16px 16px;display:flex;flex-direction:column;gap:11px;">
-
-          <!-- AUDIO INPUT (recording source; the default device may be a virtual sound card that records silence, so it must be selectable) -->
-          <div style="background:linear-gradient(165deg,#232019,#171410);border:1px solid rgba(201,168,106,.14);border-radius:13px;box-shadow:0 8px 20px rgba(0,0,0,.32),inset 0 1px 0 rgba(255,255,255,.04);padding:12px 14px;">
-            <div style="display:flex;align-items:center;margin-bottom:9px;">
-              <span style="font-family:'Cormorant SC',serif;letter-spacing:.2em;font-size:11px;color:#b08d4f;text-shadow:0 -1px 0 rgba(0,0,0,.6);">AUDIO INPUT</span>
-              <span style="flex:1;"></span>
-              <span style="font-family:'Cormorant Garamond',serif;font-style:italic;font-size:12px;color:#7d7259;">where Quill listens</span>
-              <span class="qbtn qshine" onClick="{{ testInput }}" title="Record 0.3 s and check for signal" style="margin-left:9px;cursor:pointer;font-family:'Spline Sans Mono',monospace;font-size:9px;letter-spacing:.06em;color:{{ probeCol }};border:1px solid {{ probeBorder }};border-radius:5px;padding:4px 9px;">{{ probeLabel }}</span>
-            </div>
-            <div style="display:flex;flex-direction:column;gap:6px;">
-              <sc-for list="{{ audioInputs }}" as="d" hint-placeholder-count="2">
-                <div onClick="{{ d.pick }}" style="display:flex;align-items:center;gap:11px;padding:9px 12px;border-radius:9px;border:1px solid {{ d.border }};background:{{ d.bg }};box-shadow:{{ d.shadow }};cursor:pointer;transition:border-color .15s;">
-                  <span style="width:13px;height:13px;border-radius:50%;border:1.5px solid {{ d.ring }};display:flex;align-items:center;justify-content:center;flex:none;"><span style="width:6px;height:6px;border-radius:50%;background:{{ d.fill }};"></span></span>
-                  <span style="flex:1;font-family:'Cormorant Garamond',serif;font-size:16px;color:#e8e0cd;">{{ d.name }}</span>
-                  <span style="font-family:'Spline Sans Mono',monospace;font-size:9px;letter-spacing:.06em;color:{{ d.tagCol }};">{{ d.tag }}</span>
-                </div>
-              </sc-for>
-            </div>
+      <div class="row lower">
+        <section class="card voice">
+          <div class="head"><h2>Voice</h2>
+            <button type="button" id="voiceHand" class="mini paper" title="Select a behavior"></button>
+            <button class="mini paper" ref="{{ modeRef }}" onClick="{{ toggleMode }}" title="Solo connects overlapping keys. Poly plays chords.">Solo</button>
           </div>
+          <div class="cells" ref="{{ voiceGridRef }}" aria-label="Held keys"></div>
+          <div class="voice-info">Polyphony <span id="voiceLimit">—</span></div>
+          <div class="voice-info" title="Releasing voices first, then the oldest voice">Stealing <span>oldest</span></div>
+        </section>
+        <section class="card vib"><div class="head"><h2>LFO · Motion</h2><em>vibrato</em></div>
+          <div class="in"><div class="dial"><div class="ring" ref="{{ k_vibdepth }}" onPointerDown="{{ knobDown }}" onKeyDown="{{ knobKey }}" data-knob="vibdepth" role="slider" tabindex="0" aria-label="Depth"><i ref="{{ n_vibdepth }}"></i></div><b>Depth</b><span class="num" ref="{{ v_vibdepth }}"></span></div><div class="dial"><div class="ring" ref="{{ k_vibrate }}" onPointerDown="{{ knobDown }}" onKeyDown="{{ knobKey }}" data-knob="vibrate" role="slider" tabindex="0" aria-label="Rate"><i ref="{{ n_vibrate }}"></i></div><b>Rate</b><span class="num" ref="{{ v_vibrate }}"></span></div></div></section>
+        <section class="card master"><div class="head"><h2>Master</h2><button class="mini paper" id="readouts" aria-controls="mixRack" aria-expanded="false" title="Spectrum, energy and pitch">Scope</button></div>
+          <div class="in"><div class="dial"><div class="ring" ref="{{ k_master }}" onPointerDown="{{ knobDown }}" onKeyDown="{{ knobKey }}" data-knob="master" role="slider" tabindex="0" aria-label="Volume"><i ref="{{ n_master }}"></i></div><b>Volume</b><span class="num" ref="{{ v_master }}"></span></div>
+            <div class="dial" title="Listening level only. Does not change the recording or export. Double-click to reset."><div class="ring" id="monitorGain" data-output="monitor" role="slider" tabindex="0" aria-label="Monitor" aria-valuemin="0" aria-valuemax="100"><i></i></div><b>Monitor</b><span class="num"></span></div>
+            <div class="level-display" title="Monitor output · sample peak and RMS in dBFS">
+              <div class="scale-title">Output · dBFS</div>
+              <div class="bus-meter"><div><i></i></div><div><i></i></div></div>
+              <div class="level-values"><span>Peak —</span><span>RMS —</span></div>
+            </div></div></section>
+      </div>
+    </main>
 
-          <!-- AUDIO OUTPUT -->
-          <div style="background:linear-gradient(165deg,#232019,#171410);border:1px solid rgba(201,168,106,.14);border-radius:13px;box-shadow:0 8px 20px rgba(0,0,0,.32),inset 0 1px 0 rgba(255,255,255,.04);padding:12px 14px;">
-            <div style="display:flex;align-items:center;margin-bottom:9px;">
-              <span style="font-family:'Cormorant SC',serif;letter-spacing:.2em;font-size:11px;color:#b08d4f;text-shadow:0 -1px 0 rgba(0,0,0,.6);">AUDIO OUTPUT</span>
-              <span style="flex:1;"></span>
-              <span style="font-family:'Cormorant Garamond',serif;font-style:italic;font-size:12px;color:#7d7259;">where Quill plays</span>
-            </div>
-            <div style="display:flex;flex-direction:column;gap:6px;">
-              <sc-for list="{{ audioOutputs }}" as="d" hint-placeholder-count="2">
-                <div onClick="{{ d.pick }}" style="display:flex;align-items:center;gap:11px;padding:9px 12px;border-radius:9px;border:1px solid {{ d.border }};background:{{ d.bg }};box-shadow:{{ d.shadow }};cursor:pointer;transition:border-color .15s;">
-                  <span style="width:13px;height:13px;border-radius:50%;border:1.5px solid {{ d.ring }};display:flex;align-items:center;justify-content:center;flex:none;"><span style="width:6px;height:6px;border-radius:50%;background:{{ d.fill }};"></span></span>
-                  <span style="flex:1;font-family:'Cormorant Garamond',serif;font-size:16px;color:#e8e0cd;">{{ d.name }}</span>
-                </div>
-              </sc-for>
-            </div>
-          </div>
-
-          <!-- MIDI INPUT -->
-          <div style="background:linear-gradient(165deg,#232019,#171410);border:1px solid rgba(201,168,106,.14);border-radius:13px;box-shadow:0 8px 20px rgba(0,0,0,.32),inset 0 1px 0 rgba(255,255,255,.04);padding:12px 14px;">
-            <div style="display:flex;align-items:center;margin-bottom:9px;">
-              <span style="font-family:'Cormorant SC',serif;letter-spacing:.2em;font-size:11px;color:#8aadae;text-shadow:0 -1px 0 rgba(0,0,0,.6);">MIDI INPUT</span>
-              <span style="flex:1;"></span>
-              <span style="font-family:'Cormorant Garamond',serif;font-style:italic;font-size:12px;color:#7d7259;">your keyboard / controller</span>
-            </div>
-            <div style="display:flex;flex-direction:column;gap:6px;">
-              <sc-for list="{{ midiDevices }}" as="d" hint-placeholder-count="2">
-                <div onClick="{{ d.pick }}" style="display:flex;align-items:center;gap:11px;padding:9px 12px;border-radius:9px;border:1px solid {{ d.border }};background:{{ d.bg }};cursor:pointer;transition:border-color .15s;">
-                  <span style="width:9px;height:9px;border-radius:50%;background:{{ d.dot }};box-shadow:{{ d.glow }};flex:none;"></span>
-                  <span style="flex:1;font-family:'Cormorant Garamond',serif;font-size:16px;color:#e8e0cd;">{{ d.name }}</span>
-                  <span style="font-family:'Spline Sans Mono',monospace;font-size:9px;letter-spacing:.08em;color:{{ d.statusCol }};">{{ d.status }}</span>
-                </div>
-              </sc-for>
-            </div>
-          </div>
-
-          <!-- ENGINE -->
-          <div style="background:linear-gradient(165deg,#232019,#171410);border:1px solid rgba(201,168,106,.14);border-radius:13px;box-shadow:0 8px 20px rgba(0,0,0,.32),inset 0 1px 0 rgba(255,255,255,.04);padding:12px 14px;">
-            <div style="font-family:'Cormorant SC',serif;letter-spacing:.2em;font-size:11px;color:#b08d4f;text-shadow:0 -1px 0 rgba(0,0,0,.6);margin-bottom:6px;">ENGINE</div>
-            <sc-for list="{{ engineRows }}" as="row" hint-placeholder-count="4">
-              <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid rgba(176,141,79,.1);">
-                <span style="font-family:'Cormorant Garamond',serif;font-size:15px;color:#d8cdb1;">{{ row.label }}</span>
-                <span style="font-family:'Spline Sans Mono',monospace;font-size:12px;color:#c9a86a;">{{ row.value }}</span>
-              </div>
-            </sc-for>
-          </div>
+    <!-- ---------- RIGHT: articulation and behavior ---------- -->
+    <aside class="col right">
+      <div class="head"><h2>Articulation</h2><em>the hand</em></div>
+      <div class="now"><span>Last played</span><b id="quillArtLabel">–</b></div>
+      <div class="chips" ref="{{ chipsRef }}"></div>
+      <div class="cap"><span>Glide · pitch curve</span></div>
+      <canvas class="glide" ref="{{ glideCanvasRef }}"></canvas>
+      <div class="knobs"><div class="dial" title="Scales the gesture. With manual notes it also shapes transition detail."><div class="ring" ref="{{ k_artint }}" onPointerDown="{{ knobDown }}" onKeyDown="{{ knobKey }}" data-knob="artint" role="slider" tabindex="0" aria-label="Intensity"><i ref="{{ n_artint }}"></i></div><b>Intensity</b><span class="num" ref="{{ v_artint }}"></span></div><div class="dial"><div class="ring" ref="{{ k_strum }}" onPointerDown="{{ knobDown }}" onKeyDown="{{ knobKey }}" data-knob="strum" role="slider" tabindex="0" aria-label="Strum"><i ref="{{ n_strum }}"></i></div><b>Strum</b><span class="num" ref="{{ v_strum }}"></span></div><div class="dial"><div class="ring" ref="{{ k_gsens }}" onPointerDown="{{ knobDown }}" onKeyDown="{{ knobKey }}" data-knob="gsens" role="slider" tabindex="0" aria-label="Slide"><i ref="{{ n_gsens }}"></i></div><b>Slide</b><span class="num" ref="{{ v_gsens }}"></span></div></div>
+      <div class="library">
+        <div class="head"><h2>Behavior</h2><em class="near">how it is played</em><button class="mini" id="matchTimbre" hidden>Match timbre</button></div>
+        <figure id="handCurve">
+          <button type="button" id="traceNote" hidden>
+            <span class="pitch">Pitch</span><svg viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"></svg>
+            <span class="energy">Energy</span><svg viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"></svg>
+            <span class="traceIndex"></span>
+          </button>
+          <figcaption></figcaption>
+        </figure>
+        <div class="hands" id="hands">
+          <sc-for list="{{ behaviorRows }}" as="b" hint-placeholder-count="4">
+            <div class="hand"><div class="grp" style="display:{{ b.headDisp }}">{{ b.head }}</div>
+              <div class="line" data-on="{{ b.on }}" data-id="{{ b.id }}" title="{{ b.tip }}"><button onClick="{{ b.pick }}" aria-pressed="{{ b.on }}"><b>{{ b.label }}</b><small>{{ b.tag }}</small></button><button class="del" onClick="{{ b.del }}" style="display:{{ b.delDisp }}" title="Delete this library. Click twice." aria-label="Delete">×</button></div></div>
+          </sc-for>
         </div>
       </div>
-      </sc-if>
-
-    </div>
-    </sc-if>
-
+    </aside>
   </div>
+
+  <div class="keybed"><div class="keys" id="keys" aria-label="Keyboard"></div></div>
+
+  <footer class="foot">
+    <span id="midiDot"></span><span id="quillMidiName" title="Velocity sets level and brightness. Pitch bend moves pitch. CC1 adds vibrato. CC64 sustains.">MIDI IN</span>
+    <i></i>
+    <label title="Live playing only. Needs a recorded behavior. Uncheck for classic keys."><input id="quillExpressive" type="checkbox">Expressive keys <small id="quillKeyStatus"></small></label>
+    <i></i>
+    <span class="guide">{{ guideStr }}</span>
+    <span id="ready" role="status" title="The chosen timbre and behavior"></span>
+    <i></i>
+    <span id="audioDot"></span><span id="quillAudio" title="Audio output">AUDIO</span>
+    <i></i>
+    <span id="quillLatBox">LATENCY <b class="num" id="quillLat">–</b> ms</span>
+  </footer>
+</div>
+
+<!-- moved to the top of the Advanced drawer when it is built -->
+<section id="phraseOptions" hidden>
+  <h2>Phrase rendering</h2>
+  <label class="modelOption" title="Quantize the next take and play the resulting notes instead of the recording"><input type="checkbox" id="prSnapRecording"> Snap recordings to 1/16</label>
+  <label class="modelOption" title="DDSP uses the keyboard model. Instant uses written gestures. Uncheck to render the behavior library."><input type="checkbox" id="prLiveTone"> Live timbre</label>
+  <div class="opts"><label>Mode <select id="prPerformance"><option value="classic">Classic</option><option value="phrase">Phrase</option><option value="reference">Reference</option></select></label>
+  <label id="prDynamicsLabel">Accents <select id="prDynamics"><option value="blend">Blend</option><option value="midi">MIDI</option><option value="source">Recording</option></select></label></div>
+  <small id="prPerformanceHint"></small>
+  <div class="opts"><button class="btn" id="prImport" title="Extract a behavior library from a solo recording">Add behavior from WAV</button><button class="btn" id="prReferenceNotes" title="Load the notes detected in the recording">Load its notes</button></div>
+</section>
+
+  <sc-if value="{{ ovSettings }}" hint-placeholder-val="{{ false }}">
+  <div class="veil" onClick="{{ closeOv }}">
+    <div class="devices" role="dialog" aria-label="Devices" onClick="{{ stop }}">
+      <header><h1>Devices</h1><button class="btn" onClick="{{ rescanDevices }}">Rescan</button><button class="btn quiet" onClick="{{ closeOv }}">Close</button></header>
+      <section><h2>MIDI input</h2>
+        <sc-for list="{{ midiDevices }}" as="d" hint-placeholder-count="1"><button class="device" onClick="{{ d.pick }}" aria-pressed="{{ d.on }}"><span>{{ d.name }}</span><small>{{ d.tag }}</small></button></sc-for>
+      </section>
+      <section><h2>Audio output</h2>
+        <sc-for list="{{ audioOutputs }}" as="d" hint-placeholder-count="1"><button class="device" onClick="{{ d.pick }}" aria-pressed="{{ d.on }}"><span>{{ d.name }}</span></button></sc-for>
+      </section>
+      <section><h2>Audio input <button class="btn" onClick="{{ testInput }}" title="Listens for a moment and checks for signal">{{ probeLabel }}</button></h2>
+        <sc-for list="{{ audioInputs }}" as="d" hint-placeholder-count="1"><button class="device" onClick="{{ d.pick }}" aria-pressed="{{ d.on }}"><span>{{ d.name }}</span><small>{{ d.tag }}</small></button></sc-for>
+      </section>
+      <section><h2>Engine</h2>
+        <sc-for list="{{ engineRows }}" as="row" hint-placeholder-count="4"><div class="engine"><span>{{ row.label }}</span><span class="num">{{ row.value }}</span></div></sc-for>
+        <div id="quillKeyMeter" class="num"></div>
+      </section>
+    </div>
+  </div>
+  </sc-if>
 </div>
 
 </x-dc>
@@ -604,30 +232,25 @@ class Component extends DCLogic {
   constructor(p){
     super(p);
     this.refsMap = {};
+    this.output = {monitor:1, tilt:.5, soften:0, body:1, settle:0, trim:0,
+      depth:.5, rate:.5, slide:.5, pick:.5, air:.5, touch:.5, spread:0};
     this.params = { brightness:0.5, noise:0.02, vibdepth:0.3, vibrate:0.42, master:0.62, artint:0.5, strum:0.32, gsens:0.5, pick:0.62 };
-    this.everPlayed = false; this._f0y = null;
     this.adsrVals = { a:0.18, d:0.32, s:0.55, r:0.45 };
     this.voices = {};            // midi -> {osc,gain,filt,...}
     this.activeMidi = new Set();
-    this.recording = false;
-    this.recT0 = 0;
     this.curArt = 'legato';
     this.lastNoteT = 0;
     this.prevMidi = null;
-    this.t = 0;
-    this.state = { view:'play', overlay:null, hasTake:false, playing:false, takeRec:false, metro:true, loop:false, countin:false, tempo:120.0, tsig:4, tones:[], instruments:[], curTone:'__default__', pairTimbre:'tone:__default__', captureDisp:'', liveProxy:'', guide:'', devices:{input:[],output:[],midi:[],engine:{}}, probe:null, behaviors:[], activeBehavior:'', behReady:true };
+    this._renderCols = null; this.recording = false;
+    this.state = { overlay:null, hasTake:false, playing:false, takeRec:false, metro:true, loop:false, countin:false, tempo:120.0, tsig:4, tones:[], instruments:[], curTone:'__default__', pairTimbre:'tone:__default__', captureDisp:'', liveProxy:'', guide:'', devices:{input:[],output:[],midi:[],engine:{}}, probe:null, behaviors:[], activeBehavior:'', behReady:true };
   }
 
   // ---- ref helpers ----
   mk(name){ return (el)=>{ if(el) this.refsMap[name]=el; }; }
 
   renderVals(){
-    const r = {};
-    ['scalerRef','recBtnRef','recLabelRef','f0Ref','srcCanvasRef','toneCanvasRef',
-     'tiltCanvasRef','adsrCanvasRef','modeRef','liveBehRef','glideValRef',
-     'artLabelRef','glideCanvasRef','midiDotRef','meterLRef','meterRRef','v_strum'
-    ].forEach(n=> r[n]=this.mk(n));
-    r.keyboardRef   = (el)=>{ if(el){ this.refsMap.keyboardRef=el;   if(!el.childElementCount) this.buildKeyboard();  } };
+    const r = {}, s = this.state;
+    ['scalerRef','recBtnRef','recLabelRef','srcCanvasRef','toneCanvasRef','tiltCanvasRef','adsrCanvasRef','modeRef','glideCanvasRef'].forEach(n=> r[n]=this.mk(n));
     r.voiceGridRef  = (el)=>{ if(el){ this.refsMap.voiceGridRef=el;  if(!el.childElementCount) this.buildVoiceGrid(); } };
     r.chipsRef      = (el)=>{ if(el){ this.refsMap.chipsRef=el;      if(!el.childElementCount) this.buildChips();      } };
     r.adsrFadersRef = (el)=>{ if(el){ this.refsMap.adsrFadersRef=el; if(!el.childElementCount) this.buildFaders();     } };
@@ -635,161 +258,116 @@ class Component extends DCLogic {
       r['k_'+k]=this.mk('k_'+k); r['n_'+k]=this.mk('n_'+k); r['v_'+k]=this.mk('v_'+k);
     });
     r.knobDown = (e)=>this.knobDown(e);
-    r.faderDown = (e)=>this.faderDown(e);
-    r.toggleCapture = ()=>{ if(window.pywebview&&window.pywebview.api&&window.pywebview.api.open_capture) window.pywebview.api.open_capture(); else this.toggleCapture(); };
+    r.knobKey = (e)=>this.knobKey(e);
     r.toggleMode = ()=>this.setMode();
-    r.toggleLive = ()=>this.toggleLive();
-    r.pickTone = (e)=>{ const id=e.currentTarget.dataset.tid||('tone:'+e.currentTarget.dataset.tname); this.flashTone(); this.pickPreset(id); };
-    r.saveTone = ()=>{ const inp=this.refsMap.toneNameRef, nm=inp?inp.value.trim():''; if(!nm){ if(inp) inp.focus(); return; }
-      if(window.pywebview&&window.pywebview.api&&window.pywebview.api.save_timbre) window.pywebview.api.save_timbre(nm).then(res=>{ if(inp) inp.value=''; if(res&&res.ok){ this.pickTimbre('tone:'+res.name); } else if(res&&res.msg){ this.toast(res.msg,'err'); } this.refreshTones(); this.refreshInstruments();
-        if(res&&res.behavior&&res.behavior.state==='extracting'&&window.pywebview.api.behavior_status){ (function poll(){ window.pywebview.api.behavior_status().then(d=>{ if(d.state!=='done') setTimeout(poll,1000); }).catch(()=>{}); })(); }
-      }); };
-    r.toneNameRef = (el)=>{ if(el) this.refsMap.toneNameRef=el; };
-    r.delTone = (e)=>{ if(e&&e.preventDefault) e.preventDefault(); if(e&&e.stopPropagation) e.stopPropagation();
-      const el=e.currentTarget, nm=el.dataset.tname; if(!nm||nm==='__default__') return;
-      if(!el.dataset.armed){ el.dataset.armed='1'; el.classList.add('armed');   // two-click confirm: the first click only turns it red
-        setTimeout(()=>{ el.dataset.armed=''; el.classList.remove('armed'); }, 1600); return; }
-      if(window.pywebview&&window.pywebview.api&&window.pywebview.api.delete_tone)
-        window.pywebview.api.delete_tone(nm).then(()=>{ if(this.state.curTone===nm||this.state.pairTimbre==='tone:'+nm) this.pickTimbre('tone:__default__'); this.refreshTones(); if(window.quillBehaviorsChanged) window.quillBehaviorsChanged(); if(window.quillRefreshInstruments) window.quillRefreshInstruments(); }); };
-    r.renTone = (e)=>{ if(e&&e.stopPropagation) e.stopPropagation();
-      const nm=e.currentTarget.dataset.tname; if(!nm||nm==='__default__') return;
-      const card=e.currentTarget.closest('.tonecard'); if(!card) return;
-      const rect=card.getBoundingClientRect();
-      const t=(this.state.tones||[]).find(x=>x.name===nm);
-      const inp=document.createElement('input'); inp.value=(t&&t.disp)||nm;
-      inp.style.cssText='position:fixed;z-index:99;left:'+rect.left+'px;top:'+(rect.top+rect.height-20)+'px;width:'+rect.width+'px;'
-        +'background:#1b1812;border:1px solid #c9a86a;border-radius:4px;padding:3px 5px;color:#f0e6cc;'
-        +'font-size:10.5px;font-family:\'Spline Sans Mono\',monospace;outline:none;box-shadow:0 3px 10px rgba(0,0,0,.5);';
-      document.body.appendChild(inp); inp.focus(); inp.select();
-      let done=false;
-      const commit=(ok)=>{ if(done) return; done=true; const v=inp.value.trim(); inp.remove();
-        if(!ok||!v||v===((t&&t.disp)||nm)) return;
-        if(window.pywebview&&window.pywebview.api&&window.pywebview.api.rename_tone)
-          window.pywebview.api.rename_tone(nm, v).then(res=>{
-            if(res&&res.ok&&this.state.curTone===nm) this.setState({curTone:res.name});
-            this.refreshTones(); if(window.quillBehaviorsChanged) window.quillBehaviorsChanged(); if(window.quillRefreshInstruments) window.quillRefreshInstruments(); }); };
-      inp.onkeydown=(k)=>{ if(k.key==='Enter') commit(true); if(k.key==='Escape') commit(false); };
-      inp.onblur=()=>commit(true); };
-    // ---- navigation / overlays / transport ----
-    const s = this.state;
-    r.isPlay = s.view==='play';
+    r.toggleCapture = ()=>this.toggleCapture();
+    // ---- overlays / transport ----
     r.ovSettings = s.overlay==='settings';
     r.stop = (e)=>{ e.stopPropagation(); };
-    r.anyOverlay = !!s.overlay;
-    r.hasTake = s.hasTake;
-    r.playing = s.playing;
-    r.takeRec = s.takeRec;
-    r.metroCol = s.metro?'#c9a86a':'#6a6353';
-    r.loopCol = s.loop?'#c9a86a':'#6a6353';
-    r.countinCol = s.countin?'#c9a86a':'#6a6353';
-    r.playCol = s.playing?'#6fae7a':'#cdc3a8';
-    r.recCol = s.takeRec?'#cf6b63':'#cdc3a8';
-    r.tempoStr = s.tempo.toFixed(1);
-    r.tsigStr = (s.tsig||4) + '/4';
-    r.goCapture = ()=>{ if(window.pywebview&&window.pywebview.api&&window.pywebview.api.open_capture) window.pywebview.api.open_capture(); };
-    r.goRefine = r.goCapture;                                              // refinement happens in the same capture window
-    r.goSong = ()=>{ if(window.pywebview&&window.pywebview.api&&window.pywebview.api.open_capture) window.pywebview.api.open_capture('song'); };
     r.openSettings = ()=>{ this.setState({overlay:'settings', probe:null}); this.fetchDevices(); };
     r.closeOv = ()=>this.setState({overlay:null});
-    r.tPlay = ()=>{ if(window.quillPiano) window.quillPiano.play(); this.setState(st=>({playing:!st.playing})); };
-    r.tStop = ()=>{ if(window.quillPiano) window.quillPiano.stop(); this.setState({playing:false, takeRec:false}); };
-    r.tRec = ()=>{ const rec=window.quillPiano&&window.quillPiano.record(); this.setState(st=>({takeRec:!st.takeRec, hasTake:true})); };
+    r.goCapture = ()=>{ const api=window.pywebview&&window.pywebview.api; if(api&&api.open_capture) api.open_capture(); };
+    r.goSong = ()=>{ const api=window.pywebview&&window.pywebview.api; if(api&&api.open_capture) api.open_capture('song'); };
+    r.metro = s.metro; r.countin = s.countin;
+    r.tsigStr = (s.tsig||4) + '/4';
     r.toggleMetro = ()=>this.setState(st=>{ const v=!st.metro; if(window.quillPiano) window.quillPiano.setMetro(v); return {metro:v}; });
-    r.toggleLoop = ()=>this.setState(st=>{ const v=!st.loop; if(window.quillPiano&&window.quillPiano.setLoop) window.quillPiano.setLoop(v); return {loop:v}; });
     r.toggleCountin = ()=>this.setState(st=>{ const v=!st.countin; if(window.quillPiano) window.quillPiano.setCountin(v); return {countin:v}; });
-    r.tempoDown = ()=>this.setState(st=>{ const t=Math.max(40,(st.tempo|0)-1); if(window.quillPiano) window.quillPiano.setBPM(t); this.saveSessionSoon(); return {tempo:t}; });
-    r.tempoUp = ()=>this.setState(st=>{ const t=Math.min(240,(st.tempo|0)+1); if(window.quillPiano) window.quillPiano.setBPM(t); this.saveSessionSoon(); return {tempo:t}; });
+    r.tempoDown = ()=>this.setTempo((s.tempo|0)-1);
+    r.tempoUp = ()=>this.setTempo((s.tempo|0)+1);
     r.cycleSig = ()=>this.setState(st=>{ const seq=[4,3,2,6], n=seq[(seq.indexOf(st.tsig)+1)%seq.length]; if(window.quillPiano) window.quillPiano.setTimeSig(n); return {tsig:n}; });
     // ---- devices: list_devices; clicking switches the backend immediately ----
-    const dv = this.state.devices||{input:[],output:[],midi:[],engine:{}};
-    const radio = (sel)=>({ ring: sel?'#c9a86a':'rgba(176,141,79,.4)', fill: sel?'#c9a86a':'transparent',
-      bg: sel?'rgba(201,168,106,.09)':'rgba(232,224,205,.03)',
-      border: sel?'rgba(201,168,106,.42)':'rgba(176,141,79,.14)',
-      shadow: sel?'inset 0 1px 0 rgba(255,255,255,.05)':'none' });
-    r.audioInputs = (dv.input||[]).map(d=>{
-      const isBlackhole=/blackhole|loopback|aggregate|multi-output/i.test(d.name);
-      return Object.assign(radio(d.sel), { name:d.name,
-        tag: d.sel?(isBlackhole?'VIRTUAL':'ACTIVE'):'', tagCol: isBlackhole?'#d08a6a':'#6fae7a',
-        pick: ()=>this.pickInput(d.idx) }); });
-    r.audioOutputs = (dv.output||[]).map(d=>Object.assign(radio(d.sel), { name:d.name,
-      pick: ()=>this.pickOutput(d.idx) }));
-    r.midiDevices = (dv.midi||[]).map(d=>({ name:d.name,
-      status: d.sel?'CONNECTED':'AVAILABLE', statusCol: d.sel?'#6fae7a':'#7d7259',
-      dot: d.sel?'#6fae7a':'#5a5446', glow: d.sel?'0 0 7px #6fae7a':'none',
-      bg: d.sel?'rgba(111,174,122,.08)':'rgba(232,224,205,.03)',
-      border: d.sel?'rgba(111,174,122,.38)':'rgba(176,141,79,.14)',
-      pick: ()=>this.pickMidi(d.sel?null:d.name) }));
-    if(!r.midiDevices.length) r.midiDevices=[{ name:'No MIDI input — plug in a keyboard, or play the on-screen keys.',
-      status:'', statusCol:'#7d7259', dot:'#5a5446', glow:'none',
-      bg:'rgba(232,224,205,.02)', border:'rgba(176,141,79,.1)', pick:()=>{} }];
+    const dv = s.devices||{input:[],output:[],midi:[],engine:{}};
+    r.audioInputs = (dv.input||[]).map(d=>({ name:d.name, on:!!d.sel,
+      tag: d.sel&&/blackhole|loopback|aggregate|multi-output/i.test(d.name)?'Virtual device':'', pick: ()=>this.pickInput(d.idx) }));
+    r.audioOutputs = (dv.output||[]).map(d=>({ name:d.name, on:!!d.sel, pick: ()=>this.pickOutput(d.idx) }));
+    r.midiDevices = (dv.midi||[]).map(d=>({ name:d.name, on:!!d.sel, tag:d.sel?'Connected':'', pick: ()=>this.pickMidi(d.sel?null:d.name) }));
+    if(!r.midiDevices.length) r.midiDevices=[{ name:'None found. Plug in a keyboard and rescan, or play the keys on screen.', on:false, tag:'', pick:()=>{} }];
     r.testInput = ()=>this.testInput();
-    const pb=this.state.probe;
-    r.probeLabel = pb||'▶ TEST';
-    r.probeCol = pb&&/silent/i.test(pb)?'#d08a6a':(pb&&/signal/i.test(pb)?'#6fae7a':'#9a7c40');
-    r.probeBorder = pb&&/silent/i.test(pb)?'rgba(208,138,106,.5)':'rgba(176,141,79,.3)';
+    r.probeLabel = s.probe||'Test input';
     r.rescanDevices = ()=>this.fetchDevices();
     const eng = dv.engine||{};
     r.engineRows = [
-      {label:'Sample rate', value: eng.sr? (eng.sr).toLocaleString()+' Hz':'—'},
-      {label:'Buffer', value: eng.blocksize? eng.blocksize+' samples':'—'},
-      {label:'Output latency', value: eng.latency_ms!=null? eng.latency_ms+' ms':'measuring…'},
-      {label:'Voices', value: eng.voices? String(eng.voices):'—'},
+      {label:'Sample rate', value: eng.sr? (eng.sr).toLocaleString()+' Hz':'–'},
+      {label:'Buffer', value: eng.blocksize? eng.blocksize+' samples':'–'},
+      {label:'Output latency', value: eng.latency_ms!=null? eng.latency_ms+' ms':'Not running'},
+      {label:'Voices', value: eng.voices? String(eng.voices):'–'},
     ];
-    // ---- TIMBRE: built-in instruments (fixed) and the user's own captures (rename / delete) ----
-    const BUILTIN = {violin:{label:'Violin',css:'linear-gradient(135deg,#b06a52,#6a3a2c)'}, trumpet:{label:'Trumpet',css:'linear-gradient(135deg,#d8b974,#8a6a2e)'}, glass:{label:'Wine glass',css:'linear-gradient(135deg,#a9c2c4,#4a5759)'}};
-    const behNames = new Set((this.state.behaviors||[]).map(b=>b.name));
-    const pt = this.state.pairTimbre||'tone:__default__';
-    const insts = this.state.instruments||[];
-    const builtinCards = [], mineCards = [];
-    Object.keys(BUILTIN).forEach(k=>{ if(insts.indexOf(k)>=0||!insts.length) builtinCards.push({ id:k, label:BUILTIN[k].label, css:BUILTIN[k].css, tname:k, own:false, link: behNames.has(k),
-      tip: BUILTIN[k].label+' timbre. Picking it also selects the '+k+' behavior; choose another BEHAVIOR to cross.' }); });
-    (this.state.tones||[]).forEach(t=>{ const id='tone:'+t.name; const nm=t.disp||t.name; const link=behNames.has(t.name);
-      const c={ id, label:nm, css:t.css, tname:t.name, own:!t.builtin, link, tip: t.builtin ? (nm+' — the default synth tone.') : (nm+' — your capture.'+(link?' Its behavior library comes from the same recording.':'')+' Hover to rename or delete.') };
-      (t.builtin?builtinCards:mineCards).push(c); });
-    insts.filter(x=>x.startsWith('ddsp:')).forEach(x=>mineCards.push({ id:x, label:x.slice(5), css:'linear-gradient(135deg,#7ec8c9,#3f6a6b)', tname:x, own:false, baked:true, link: behNames.has(x.slice(5)), tip: x.slice(5)+' — DDSP model baked from your capture.' }));
-    const card = (c,i)=>{ const sel=c.id===pt; return { i, label:c.label, css:c.css, tname:c.tname, tid:c.id, tip:c.tip,
-      bcol: sel?'#e8c987':'rgba(255,255,255,.14)', bw: sel?'2px':'1px', lcol: sel?'#f0e6cc':'#a89c80', dly:(i*40)+'ms', actDisp: c.own?'flex':'none',
-      tag: sel?'● on':(c.baked?'baked':((c.own&&c.link)?'+ behavior':'')), tagCol: sel?'#6fae7a':'#7d7259' }; };
-    r.paletteBuiltin = builtinCards.map(card);
-    r.paletteMine = mineCards.map((c,i)=>card(c, builtinCards.length+i));
-    r.mineEmptyDisp = mineCards.length ? 'none' : 'block';
-    // ---- BEHAVIOR: built-in libraries first, then the user's own (delete) ----
-    const ab = this.state.activeBehavior||'';
-    const bRdy = this.state.behReady!==false;
-    const toneNames = new Set((this.state.tones||[]).map(t=>t.name));
-    const BEH_LABEL = {violin:'Violin', trumpet:'Trumpet', glass:'Wine glass', guitar:'Guitar', mididdsp_distilled:'Violin · learned model'};
-    const BEH_TIP = {violin:'Violin playing: vibrato on held notes, bowed note changes, slides. From URMP violin recordings.', trumpet:'Trumpet playing: tongued attacks and breath swells. From URMP trumpet recordings.',
-      glass:'Rubbed wine glass: slow swells and a steady pitch (a glass cannot vibrato). From one studio performance.', guitar:'Acoustic guitar playing: plucked attacks and decays. From GuitarSet.', mididdsp_distilled:'A small model trained to imitate MIDI-DDSP violin expression.'};
-    const all = (this.state.behaviors||[]);
-    const BEH_ORDER = ['violin','trumpet','glass'];   // the three built-in instruments first, in the order of their timbre cards
-    const rank = b=>{ const i=BEH_ORDER.indexOf(b.name); return i<0?BEH_ORDER.length:i; };
-    const bi = all.filter(b=>b.builtin).sort((a,b)=>rank(a)-rank(b)), mine = all.filter(b=>!b.builtin);
-    const behList = [{name:'', label:'None · key gestures', rules:true, builtin:true}].concat(bi, mine);
-    r.behaviors = behList.map((b,idx)=>{
-      const sel = (b.name||'')===ab;
-      const link = b.name && toneNames.has(b.name);
-      const firstMine = !b.builtin && idx===1+bi.length;
-      const head = idx===0 ? 'BUILT-IN' : (firstMine ? 'MINE' : '');
-      const nm = b.name||'';
-      return { label: b.rules ? b.label : (b.builtin ? (BEH_LABEL[nm]||nm) : nm), notes: b.notes||0,
-        head, headDisp: head?'block':'none', headMargin: idx===0?'0 0 5px':'7px 0 5px',
-        headTip: idx===0 ? 'Libraries that ship with Quill. They cannot be deleted.' : 'Libraries extracted from your own recordings. × deletes one.',
-        tip: b.rules ? 'No library: the keys follow simple gesture rules (legato, slide, strum). The piano roll then uses the timbre’s own library.' : (b.builtin ? (BEH_TIP[nm]||nm) : (nm+' — extracted from your recording'+(link?' (same take as the tone “'+nm+'”)':'')+'.')),
-        tag: sel?(bRdy?'● on':'loading…'):(b.rules?'':(b.notes?b.notes+' notes':'')),
-        tagCol: sel?'#6fae7a':'#7d7259', nameCol: sel?'#d8cdb1':'#a89c80',
-        bg: sel?'#1a1810':'rgba(232,224,205,.05)', border: sel?'rgba(176,141,79,.25)':'rgba(176,141,79,.16)',
-        delDisp: b.builtin?'none':'block', selFlag: sel?'1':'0',
-        del: (e)=>this.delBehavior(e, nm),
-        pick: ()=>this.pickBehavior(b.name) };
-    });
-    r.behCountStr = mine.length ? (mine.length+' mine ↓') : '';
-    r.pairStr = this.pairLabel();
     r.rollPairStr = this.rollPairLabel();
-    r.guideStr = this.state.guide || this.defaultGuide();
-    r.liveNote = (pt.startsWith('tone:')||this.state.liveProxy===pt) ? '' : ('keys: '+this.toneDisp(this.state.curTone));
+    r.guideStr = s.guide || this.defaultGuide();
     r.tryDemo = ()=>this.tryDemo();
+    this.libraryVals(r);
     return r;
   }
+  // The two libraries on the page. Built-in assets come first and cannot be renamed or deleted.
+  libraryVals(r){
+    const s=this.state, pt=s.pairTimbre||'tone:__default__', hand=s.activeBehavior||'';
+    const CSS={violin:'linear-gradient(135deg,#b06a52,#6a3a2c)', trumpet:'linear-gradient(135deg,#d8b974,#8a6a2e)', glass:'linear-gradient(135deg,#a9c2c4,#4a5759)'};
+    const arm=(e,run)=>{ const el=e.currentTarget; if(el.dataset.armed){ run(); return; } el.dataset.armed='1'; setTimeout(()=>{ delete el.dataset.armed; },1600); };
+    const card=(id,label,css,own)=>{
+      const instant=id.startsWith('tone:'), on=id===pt, file=own?own.name:id.startsWith('ddsp:')?id.slice(5):'';
+      const kind = on&&!instant&&s.liveProxy!==id ? 'Loading' : on&&!instant&&!s.usingModel ? 'Preview' : instant ? 'Instant' : 'DDSP';
+      return { id, label, css, on, kind, aria:label+', '+kind, actDisp:own?'flex':'none',
+        tip:label+(file&&file!==label?' (recording '+file+')':'')+(kind==='Preview'?'. Spectral preview, DDSP is off in Advanced.':instant?'. Plays through the spectral engine.':'. Trained DDSP timbre.'),
+        pick:()=>this.choose&&this.choose('tone',id),
+        ren:e=>this.renameCard(e,own), del:e=>arm(e,()=>this.deleteTone(own.name)) }; };
+    const inst=s.instruments||[], tones=s.tones||[];
+    r.paletteBuiltin=Object.keys(CSS).filter(k=>inst.includes(k)).map(k=>card(k,this.timbreDisp(k),CSS[k]))
+      .concat(tones.filter(t=>t.builtin).map(t=>card('tone:'+t.name,t.disp||t.name,t.css)));
+    r.paletteMine=inst.filter(x=>x.startsWith('ddsp:')).map(x=>card(x,this.timbreDisp(x),'linear-gradient(135deg,#7ec8c9,#3f6a6b)'))
+      .concat(tones.filter(t=>!t.builtin).map(t=>card('tone:'+t.name,this.toneDisp(t.name),t.css,t)));
+    r.mineEmptyDisp=r.paletteMine.length?'none':'block';
+    const TIP={violin:'Violin playing: vibrato on held notes, bowed note changes, slides.', trumpet:'Trumpet playing: tongued attacks and breath swells.',
+      glass:'Rubbed wine glass: slow swells and a steady pitch.', guitar:'Acoustic guitar playing: plucked attacks and decays.', mididdsp_distilled:'A small model trained on MIDI-DDSP violin expression.'};
+    const order=['violin','trumpet','glass'], rank=b=>{ const i=order.indexOf(b.name); return i<0?order.length:i; };
+    const all=(s.behaviors||[]).filter(b=>b.notes>0||b.model), built=all.filter(b=>b.builtin).sort((a,b)=>rank(a)-rank(b)), mine=all.filter(b=>!b.builtin);
+    r.behaviorRows=[{name:'',builtin:true}].concat(built,mine).map((b,i)=>{ const on=b.name===hand;
+      return { on, id:b.name, own:!b.builtin, label:b.name?this.behDisp(b.name):'Your keys', head:i===0?'Built-in':'Mine', headDisp:i===0||i===1+built.length?'block':'none',
+        tip:!b.name?'No recording. Your playing sets the gestures.':b.builtin?(TIP[b.name]||b.name):'Extracted from your recording '+b.name+'.',
+        tag:on&&!s.behReady&&b.name?'loading':on?'● on':b.notes?b.notes+(b.notes===1?' note':' notes'):b.name?'model':'key gestures',
+        delDisp:b.builtin?'none':'block', pick:()=>this.choose&&this.choose('hand',b.name), del:e=>arm(e,()=>this.deleteBehavior(b.name)) }; });
+    this.assets={paletteBuiltin:r.paletteBuiltin, paletteMine:r.paletteMine, behaviorRows:r.behaviorRows};
+  }
+  renameCard(e,tone){
+    const card=e.currentTarget.closest('.tonecard'), box=card.querySelector('.nm').getBoundingClientRect(), old=this.toneDisp(tone.name);
+    const input=document.createElement('input'); input.className='rename'; input.value=old; input.setAttribute('aria-label','New name');
+    input.style.left=(box.left-4)+'px'; input.style.top=(box.top-4)+'px'; input.style.width=Math.max(96,box.width+8)+'px';
+    document.body.appendChild(input); input.focus(); input.select();
+    let done=false; const end=ok=>{ if(done) return; done=true; const v=input.value.trim(); input.remove(); if(ok&&v&&v!==old) this.renameTone(tone.name,v); };
+    input.onkeydown=k=>{ if(k.key==='Enter') end(true); if(k.key==='Escape') end(false); }; input.onblur=()=>end(true);
+  }
+  defaultGuide(){
+    if(this.state.pairTimbre==='tone:_last_capture') return 'Name your recording and choose Save both.';
+    const notes=window.quillPiano&&window.quillPiano.getNotes&&window.quillPiano.getNotes().length;
+    if(notes && window.quillPiano?.getState?.().use_original) return 'Play and WAV use the original recording. Edit notes to render again.';
+    if(notes && window.quillPiano?.getState?.().original_id) return 'Play notes renders gestures again. Choose Original take to hear the recording.';
+    if(notes) return 'Play renders the notes with '+this.rollPairLabel()+'.';
+    return 'Play the keys or a MIDI keyboard. Press the seal to capture a sound.';
+  }
+  // Quick capture. The Capture window shares the same recorder, so a take started there is finished there.
+  async toggleCapture(){
+    const api=window.pywebview&&window.pywebview.api, label=this.refsMap.recLabelRef, idle='PRESS TO CAPTURE · ≤ 60 s';
+    if(!api||this._capBusy) return;
+    if(!this.recording&&this._capActive){ api.open_capture(); return; }
+    const roll=window.quillPiano?window.quillPiano.transportState():{};
+    if(!this.recording&&roll.recording){ this.toast('Stop the MIDI recording first.','err'); return; }
+    this._capBusy=true;
+    try{
+      if(!this.recording){
+        if(roll.playing){ window.quillPiano.stop(); this.setState({playing:false}); }
+        if(await api.capture_start()===false) throw new Error('The microphone did not start.');
+        this.recording=true; this.recT0=performance.now(); this._capHist=[]; window._quillWave=null;
+        this._capLimit=setTimeout(()=>{ if(this.recording) this.toggleCapture(); },60000);
+      } else {
+        clearTimeout(this._capLimit); this.recording=false; label.textContent='ANALYSING…';
+        const res=await api.capture_stop();
+        if(!(res&&res.ok)) this.toast((res&&res.msg)||'Capture failed.','err');
+        else { this._toneFlash=performance.now(); if(res.warn) this.toast(res.warn); }
+      }
+    }catch(e){ this.recording=false; this.toast((e&&e.message)||'The microphone could not be opened.','err'); }
+    this._capBusy=false;
+    if(!this.recording) label.textContent=idle;
+  }
+  setTempo(v){ const t=Math.max(40,Math.min(240,Math.round(v))); if(window.quillPiano) window.quillPiano.setBPM(t); this.setState({tempo:t}); this.saveSessionSoon(); }
 
   // ---- Device panel: fetch and switch ----
   fetchDevices(){
@@ -814,38 +392,109 @@ class Component extends DCLogic {
   }
 
   componentDidMount(){
-    this.buildKeyboard();
+    this.swap=window.mountQuillSwap(this);
+    const keys=document.getElementById('quillExpressive');
+    if(keys){
+      keys.checked=true;
+      keys.onchange=async()=>{
+        const api=window.pywebview&&window.pywebview.api;
+        keys.disabled=true;
+        try {
+          const result=await api.set_expressive_keys(keys.checked);
+          if(!result.ok) throw new Error(result.msg);
+          this.keyStatus(result.available, false);
+          this.swap.paint();
+          this.toast(!keys.checked?'Classic keys':result.available?'Expressive keys':'Select a recorded Behavior to use Expressive keys');
+          this.saveSessionSoon();
+        } catch(e) { keys.checked=!keys.checked; this.toast('Could not switch live mode','err'); }
+        finally { keys.disabled=false; }
+      };
+    }
     this.buildVoiceGrid();
     this.buildChips();
     this.buildFaders();
-    this.applyAllKnobs();
-    this.applyAdsr();
+    // Draw first. The bridge may not yet exist, or may still hold the previous session.
+    this.applyAllKnobs(false);
+    this.applyAdsr(false);
     this.fit();
     // pywebview injects the api after the page mounts: listen for pywebviewready with a polling fallback, fetch assets and session once ready
     window.quillRefreshTones=()=>{ this.refreshTones(); this.refreshInstruments(); };
     window.quillBehaviorsChanged=()=>this.refreshBehaviors();
-    window.quillCaptured=(disp)=>{ this.setState({pairTimbre:'tone:_last_capture', captureDisp:disp}); this._pairNow='tone:_last_capture'; this._liveProxy=''; this.syncToneCard('tone:_last_capture'); if(window.quillPiano&&window.quillPiano.setNeural) window.quillPiano.setNeural('tone:_last_capture'); this.guide(''); };
-    window.quillTimbreSaved=(name, extracting)=>{ this.refreshTones(); this.refreshInstruments(); this.pickTimbre('tone:'+name); this.guide(extracting?('Saved “'+name+'” — extracting its behavior library from the same take…'):('Saved “'+name+'”. One held note gives a tone; a phrase of 2+ notes also gives a behavior library.'), extracting?0:9000); };
-    // capture save and behaviour extraction finished: two assets with the same name side by side, offer a one-click cross
-    window.quillAssetsNew=(name, nNotes)=>{
-      this.refreshTones(); this.refreshInstruments(); this.refreshBehaviors();
-      const alt = ((this.state.behaviors||[]).find(b=>b.name==='violin')||{}).name || ((this.state.behaviors||[]).find(b=>b.name!==name)||{}).name;
+    window.quillPickBehavior=name=>this.pickBehavior(name);
+    window.quillCaptured=(disp)=>{
+      window.quillSelection=(window.quillSelection||0)+1;
+      this._loadingTone=false;
+      this._matchedId='';
+      this.setState({pairTimbre:'tone:_last_capture', captureDisp:disp, usingModel:false, liveProxy:''});
+      this.syncPairPlayback(this.state.activeBehavior);
+      this._pairNow='tone:_last_capture';
+      this._liveProxy='';
+      window.quillPiano?.setNeural('tone:_last_capture');
+      this._pendingPair=null;
+      this.swap.paint();
       this.guide('');
-      if(nNotes>=2) this.toastAction(`New from one recording: timbre “${name}” + behavior “${name}” (${nNotes} notes).`, alt?`Play “${name}” with ${alt}'s behavior`:null, ()=>{ this.setPair('tone:'+name, alt); this.guide(`${name} × ${alt}: the keys now play your tone with ${alt}'s vibrato and slides. Record into the piano roll to render it.`, 12000); });
-      else this.toastAction(`New timbre “${name}”. One note gives a tone; a phrase of 2+ notes also gives a behavior library.`, `Play “${name}” with violin's behavior`, ()=>{ this.setPair('tone:'+name, 'violin'); });
+    };
+    window.quillModelReady=(name)=>{
+      this.refreshTones();
+      this.swap.refresh();
+      this.toastAction('DDSP ready · '+name,'Play model',()=>this.pickTimbre('ddsp:'+name));
+    };
+    window.quillTimbreSaved=(name)=>{
+      this.refreshTones(); this.refreshInstruments();
+      this.pickTimbre('tone:'+name);
+      this._pendingPair=name;
+      this.guide('Saved '+name+' timbre · extracting behavior from the same recording…',0);
+    };
+    window.quillAssetsNew=(name,nNotes,behavior,message,match)=>{
+      this.refreshTones(); this.refreshInstruments(); this.refreshBehaviors();
+      const current=this._pendingPair===name && this._pairNow==='tone:'+name;
+      if(current){ this._pendingPair=null; this.guide(''); }
+      if(nNotes>=1 && behavior){
+        if(current && match?.ok){
+          this.swap.restoreModel(true);
+          this.setPair(match.key,behavior);
+          const keys=document.getElementById('quillExpressive');
+          if(!keys.checked && !keys.disabled) keys.click();
+          if(nNotes>1 && !this.poly) this.swap.setFollow(true);
+        } else if(current) this.pickBehavior(behavior);
+        this.swap.saved(name);
+        const detail=match?.ok?(match.native?' · Native DDSP / ':match.hybrid?' · Hybrid / ':' · matched to ')+match.base:match?' · instant pair only':' · timbre + behavior';
+        this.toastAction(name+detail+' · '+nNotes+(nNotes===1?' note':' notes'),'Compare',()=>this.swap.open());
+      } else this.toast('Saved '+name+' timbre only. '+(message||'Hold a steady note or play a solo phrase.'));
     };
     // piano-roll edit: refresh the take badge and persist with debounce (knob drags do not come through here, avoiding a rerender on every pointermove)
-    window.quillSessionDirty=()=>{ this.setState({}); this.saveSessionSoon(); };
+    window.quillSessionDirty=(immediate=false)=>{
+      this.setState({});
+      if(immediate) this.saveSessionNow(); else this.saveSessionSoon();
+    };
     window.quillToast=(m,k)=>this.toast(m,k);
     // behaviour library warm-up ready/failed/timed out, pushed back by the backend; shared by the panel and the VOICE switch
-    window.quillLiveBehavior=(name, ready, err)=>{
-      const cur=this.state.activeBehavior||'';
-      if(name&&name!==cur) return;                                // already switched to another library, ignore the stale callback
-      if(err){ this.setState({activeBehavior:'', behReady:true}); this._live=''; if(window.quillPiano&&window.quillPiano.setBehavior) window.quillPiano.setBehavior(null); this.paintLive('', true); this.toast(err,'err'); return; }
-      if(!name){ this.paintLive('', true); return; }
-      this.setState({behReady:!!ready}); this.paintLive(name, !!ready); if(ready) this.toast('♪ '+name+' ready — play the keys');
+    window.quillLiveBehavior=(name, ready, err, expressive, count=0, usable=0, memory=false, response=false, habits=false, joins=false, techniques={}, revision=null)=>{
+      if(revision!=null && revision!==this._handRevision) return;
+      const cur=this._live||'';
+      if((name||'')!==cur) return;
+      this._techniques = ready ? techniques : null;
+      this.swap.notes(ready ? count : 0, ready ? usable : 0, ready && memory, ready && response, ready && habits, ready && joins, ready ? techniques : {});
+      this.keyStatus(!!expressive, false);
+      if(err){ this.behaviorFailed(err); return; }
+      if(!name){ return; }
+      this.setState({behReady:!!ready});
+      this.syncWorkspace?.();
     };
-    window.addEventListener('beforeunload', this._bu=()=>this.saveSessionNow());
+    window.quillRouteChanged=live=>{ this._routeOverride=live; };
+    window.quillPrepareClose=async()=>{
+      await this.pausePanels?.();
+      const ok=await this.prepareClose();
+      if(!ok) window.quillResumePanels?.();
+      return ok;
+    };
+    window.quillTakeSettings=()=>{
+      const state=this.collectSession(false);
+      delete state.tone;
+      delete state.output.monitor;
+      delete state.params.master;
+      return state;
+    };
     window.quillShowArt=(a)=>this.showArt(a);          // backend pushes articulation decisions for external MIDI
     // knob values set by the backend (automatic noise floor at capture)
     window.quillSetKnob=(k,v)=>{ if(k in this.params){ this.params[k]=Math.max(0,Math.min(1,+v)); this.applyKnob(k); } };
@@ -857,15 +506,12 @@ class Component extends DCLogic {
     window.addEventListener('resize', this._fit=()=>this.fit());
     window.addEventListener('keydown', this._kd=(e)=>this.onKeyDown(e));
     window.addEventListener('keyup', this._ku=(e)=>this.onKeyUp(e));
-    // SOURCE live waveform: poll the capture window's recording level; while recording, the main window scrolls the input in sync
+    // the source waveform and the seal follow a recording in this window or in the Capture window
     this._capHist=[]; this._capActive=false;
     const capTick=()=>{ const api=window.pywebview&&window.pywebview.api;
-      if(api&&api.capture_meter){ api.capture_meter().then(m=>{
-        this._capActive=!!(m&&m.active);
-        if(this._capActive){ this._capHist.push(Math.max(0,(m&&m.lvl)||0)); if(this._capHist.length>150) this._capHist.shift(); }
-        else if(this._capHist.length){ this._capHist.length=0; }   // cleared after recording stops, back to the envelope or idle
-      }).catch(()=>{}); }
-      this._capTimer=setTimeout(capTick, 80); };
+      if(api&&api.capture_meter) api.capture_meter().then(m=>{ this._capActive=!!(m&&m.active);
+        if(this._capActive){ this._capHist.push(Math.max(0,m.lvl||0)); if(this._capHist.length>150) this._capHist.shift(); } else this._capHist.length=0; }).catch(()=>{});
+      this._capTimer=setTimeout(capTick, this.recording||this._capActive?80:250); };
     capTick();
     this.raf = requestAnimationFrame(this._loop=()=>this.loop());
     // A window that opens behind another one, or is covered later, gets no animation frames: the canvases would stay
@@ -874,10 +520,14 @@ class Component extends DCLogic {
     const redraw=()=>{ const now=performance.now();
       try{ this.drawSource(now); this.drawTone(now); this.drawTilt(); this.drawGlide(now); }catch(e){}
       try{ if(window.quillPiano&&window.quillPiano.redraw) window.quillPiano.redraw(); }catch(e){} };
+    this._disposeWorkspace=window.mountQuillWorkspace(this);
     this._drawTimer=setInterval(()=>{ if(performance.now()-(this._lastFrame||0)>500) redraw(); }, 600);
     document.addEventListener('visibilitychange', this._vis=()=>{ if(!document.hidden){ redraw(); cancelAnimationFrame(this.raf); this.raf=requestAnimationFrame(this._loop); } });
   }
   componentWillUnmount(){
+    this._disposeWorkspace?.();
+    this._sessionReady=false;
+    clearTimeout(this._saveT);
     cancelAnimationFrame(this.raf);
     if(this._drawTimer) clearInterval(this._drawTimer);
     if(this._vis) document.removeEventListener('visibilitychange', this._vis);
@@ -885,7 +535,7 @@ class Component extends DCLogic {
     window.removeEventListener('resize',this._fit);
     window.removeEventListener('keydown',this._kd);
     window.removeEventListener('keyup',this._ku);
-    window.removeEventListener('beforeunload',this._bu);
+    delete window.quillPrepareClose;
   }
   refreshTones(){
     if(window.pywebview&&window.pywebview.api&&window.pywebview.api.list_tones)
@@ -896,167 +546,397 @@ class Component extends DCLogic {
     const api=window.pywebview&&window.pywebview.api;
     if(api&&api.list_instruments) api.list_instruments().then(l=>this.setState({instruments:l||[]})).catch(()=>{});
   }
-  toneDisp(name){ if(!name||name==='__default__') return 'Synth Pad'; const t=(this.state.tones||[]).find(x=>x.name===name); return (t&&t.disp)||name; }
-  timbreDisp(id){ id=id||'tone:__default__'; if(id==='tone:_last_capture') return (this.state.captureDisp||'Capture')+' (unsaved)'; if(id.startsWith('tone:')) return this.toneDisp(id.slice(5)); if(id.startsWith('ddsp:')) return id.slice(5)+' (baked)'; if(id==='glass') return 'Wine glass'; return id.charAt(0).toUpperCase()+id.slice(1); }
-  defaultGuide(){
-    const pt=this.state.pairTimbre||'tone:__default__', b=this.state.activeBehavior||'';
-    if(pt==='tone:_last_capture') return 'Captured — name it and SAVE in the capture window to keep it. A phrase of 2+ notes also gives a behavior library.';
-    if(window.quillPiano&&window.quillPiano.getNotes&&window.quillPiano.getNotes().length&&!this.state.playing) return 'Piano roll has notes: Play renders them with '+this.rollPairLabel()+'. Pick another TIMBRE or BEHAVIOR and play again.';
-    if(b) return this.timbreDisp(pt)+' timbre, played with '+this.behDisp(b)+' behavior. Play the keys; change either side any time.';
-    return 'Play the keys (a w s e d f t g y h u j k) or a MIDI keyboard. PRESS TO CAPTURE turns any sound into a tone; TRY IT plays glass × violin.';
-  }
+  toneDisp(name){ if(!name||name==='__default__') return 'Synth Pad'; const t=(this.state.tones||[]).find(x=>x.name===name); return t&&t.disp&&t.disp!==name?t.disp:this.assetName(name); }
+  // Three bundled recordings are shown by instrument. Their file names stay the IDs for sessions, models and scripts.
+  assetName(name){ return {Bow92:'Violin', Wind92:'Trumpet', Glass92:'Wine Glass'}[name]||name; }
+  timbreDisp(id){ id=id||'tone:__default__'; if(id==='tone:_last_capture') return (this.state.captureDisp||'Capture')+' (unsaved)'; if(id.startsWith('tone:')) return this.toneDisp(id.slice(5)); if(id.startsWith('ddsp:')) return this.assetName(id.slice(5)); if(id==='glass') return 'Wine Glass'; return id.charAt(0).toUpperCase()+id.slice(1); }
   guide(msg, ms){ this.setState({guide:msg||''}); clearTimeout(this._guideT); if(msg&&ms) this._guideT=setTimeout(()=>this.setState({guide:''}), ms); }
   // display name of a behavior library: built-in ones carry their instrument's name, the user's keep the name they were saved under
-  behDisp(name){ const N={violin:'Violin', trumpet:'Trumpet', glass:'Wine glass', guitar:'Guitar', mididdsp_distilled:'Violin model'};
-    if(!name) return 'key gestures'; const b=(this.state.behaviors||[]).find(x=>x.name===name); return (b&&!b.builtin) ? name : (N[name]||name); }
-  pairLabel(){ const b=this.state.activeBehavior||''; return this.timbreDisp(this.state.pairTimbre)+' timbre × '+(b?this.behDisp(b)+' behavior':'key gestures'); }
-  // the behavior library that belongs to a timbre: a built-in instrument has its own, a capture saved from a phrase has one of the same name
-  ownBehavior(id){ id=id||''; const nm=id.startsWith('tone:')?id.slice(5):(id.startsWith('ddsp:')?id.slice(5):id);
-    return (this.state.behaviors||[]).some(b=>b.name===nm) ? nm : ''; }
-  // a timbre card was clicked: load the instrument as a whole, its timbre and the way it is played. A timbre without a
-  // library of its own (Synth Pad, a one-note capture) keeps the current behavior. Crossing = pick another BEHAVIOR afterwards.
-  pickPreset(id){
-    this.pickTimbre(id);
-    // A built-in instrument brings its own release time: with a library selected, Release is the one envelope stage
-    // the keys still use, and one setting cannot suit a bowed string, a brass note and a ringing glass.
-    // Slider value r gives 50 + 1400·r ms: violin 180 ms, trumpet 120 ms, glass 700 ms. Attack, decay and sustain stay.
-    const REL={violin:0.093, trumpet:0.05, glass:0.464};
-    if(id in REL && Math.abs(this.adsrVals.r-REL[id])>1e-3){ this.adsrVals.r=REL[id]; this.applyAdsr(); }
-    const own=this.ownBehavior(id);
-    if(own){ if(own!==(this.state.activeBehavior||'')) this.pickBehavior(own);
-      this.guide(this.timbreDisp(id)+', played the way it is played. Pick another BEHAVIOR to cross it with a different playing style.', 9000); }
-    else this.guide('');
+  behDisp(name){ const N={violin:'Violin', trumpet:'Trumpet', glass:'Wine Glass', guitar:'Guitar', mididdsp_distilled:'Violin model'};
+    if(!name) return 'key gestures'; const b=(this.state.behaviors||[]).find(x=>x.name===name); return (b&&!b.builtin) ? this.assetName(name) : (N[name]||name); }
+  pairLabel(){ const b=this.state.activeBehavior||''; return this.timbreDisp(this.state.pairTimbre)+' × '+(b?this.behDisp(b):'key gestures'); }
+  // ---- library edits, called from the library panel after its own confirmation. Built-in assets are never offered. ----
+  saveCapture(input){
+    const api=window.pywebview&&window.pywebview.api, name=input.value.trim();
+    if(!name){ input.focus(); return; }
+    if (!api?.save_timbre || this._savingPair) return;
+    this._savingPair=true;
+    api.save_timbre(name).then(res=>{
+      if(res.ok) input.value=''; else this.toast(res.msg||'Capture a phrase first.','err');
+    }).catch(()=>this.toast('The capture could not be saved.','err')).finally(()=>{this._savingPair=false;});
   }
-  // delete one of the user's behavior libraries (two clicks). Built-in libraries have no × and the backend only deletes inside the user folder.
-  delBehavior(e, name){
-    if(e&&e.preventDefault) e.preventDefault(); if(e&&e.stopPropagation) e.stopPropagation();
-    const el=e&&e.currentTarget; if(!el||!name) return;
-    if(!el.dataset.armed){ el.dataset.armed='1'; el.classList.add('armed'); setTimeout(()=>{ el.dataset.armed=''; el.classList.remove('armed'); }, 1600); return; }
-    const api=window.pywebview&&window.pywebview.api; if(!(api&&api.delete_behavior_source)) return;
-    api.delete_behavior_source(name).then(()=>{ if((this.state.activeBehavior||'')===name) this.pickBehavior(this.ownBehavior(this.state.pairTimbre)||''); this.refreshBehaviors(); this.toast('Deleted behavior “'+name+'”'); }).catch(()=>{});
+  libraryChanged(){ this.refreshTones(); this.swap.refresh(); this.refreshBehaviors(); if(window.quillRefreshInstruments) window.quillRefreshInstruments(); this.refreshInstruments(); }
+  deleteTone(name){
+    const api=window.pywebview&&window.pywebview.api; if(!(api&&api.delete_tone)) return;
+    api.delete_tone(name).then(res=>{
+      if(!res.ok){ this.toast(res.msg,'err'); return; }
+      if(this.state.curTone===name||this.state.pairTimbre==='tone:'+name) this.pickTimbre('tone:__default__');
+      this.libraryChanged();
+    }).catch(()=>this.toast('The timbre could not be deleted.','err'));
   }
-  // what the piano roll renders: "rules" only shapes live playing, so the roll falls back to a library
-  // (same defaults as bridge._render_neural_once: a DDSP timbre uses its own, a captured tone uses violin)
-  rollPairLabel(){ const b=this.state.activeBehavior||'', pt=this.state.pairTimbre||'tone:__default__';
-    const dflt = pt.startsWith('tone:') ? 'violin' : (pt.startsWith('ddsp:') ? 'own library' : pt);
-    return this.timbreDisp(pt)+' × '+(b?this.behDisp(b):(dflt==='own library'?dflt:this.behDisp(dflt))); }
+  renameTone(name, to){
+    const api=window.pywebview&&window.pywebview.api; if(!(api&&api.rename_tone)) return;
+    api.rename_tone(name, to).then(res=>{
+      if(!res.ok){ this.toast(res.msg,'err'); return; }
+      if(this._pairNow==='tone:'+name) this.pickTimbre('tone:'+res.name);
+      this.libraryChanged();
+    }).catch(()=>this.toast('The timbre could not be renamed.','err'));
+  }
+  deleteBehavior(name){
+    const api=window.pywebview&&window.pywebview.api, shown=this.behDisp(name); if(!(api&&api.delete_behavior_source)) return;
+    api.delete_behavior_source(name).then(res=>{
+      if(res&&!res.ok){ this.toast(res.msg,'err'); return; }
+      if(this._live===name) this.pickBehavior('');
+      this.libraryChanged();
+      this.toast('Deleted the behavior '+shown);
+    }).catch(()=>this.toast('The behavior could not be deleted.','err'));
+  }
+  rollPairLabel(){
+    const route=window.quillPiano?.route?.();
+    if(!route) return this.pairLabel();
+    if(route==='Original take') return 'Recorded audio';
+    if(route==='Written gestures') return route;
+    const mode=route==='Live keys'?'Keys':route[0].toUpperCase()+route.slice(1);
+    return mode+' · '+(this.state.activeBehavior?this.behDisp(this.state.activeBehavior):'Your keys');
+  }
   // the single entry point for choosing a timbre: timbre cards, TRY IT, session restore, new-asset prompt.
-  // tone:* is also loaded into the real-time engine; DDSP is only for piano-roll rendering, the keyboard keeps the current timbre
+  // Instant tones use the spectral engine. DDSP can drive both keys and the roll.
   pickTimbre(id){
     const api=window.pywebview&&window.pywebview.api; id=id||'tone:__default__';
+    this._pendingPair=null;
+    const selection=window.quillSelection=(window.quillSelection||0)+1;
+    const current=()=>selection===window.quillSelection;
+    const changed=this._pairNow!==id;
     this.setState({pairTimbre:id}); this._pairNow=id;
+    // Do not carry the previous model's automatic live route into a different pair.
+    if(changed) { this._routeOverride=null; this._matchedId=''; this.syncPairPlayback(this.state.activeBehavior); }
+    this.swap.paint();
     if(id.startsWith('tone:')){
-      const nm=id.slice(5); this._liveProxy='';
-      if(api&&api.load_tone) api.load_tone(nm).then(res=>{ if(res&&res.disp){ const el=document.getElementById('quillToneName'); if(el) el.textContent=res.disp; this.setState({curTone:nm}); } else if(res&&res.msg) this.toast(res.msg,'err'); }).catch(()=>{});
-      else { this.setState({curTone:nm}); const el=document.getElementById('quillToneName'); if(el) el.textContent=this.toneDisp(nm); }
+      const nm=id.slice(5); this._liveProxy=''; this.setState({usingModel:false,liveProxy:''});
+      this._loadingTone=!!api?.load_tone;
+      if(this._loadingTone){
+        api.load_tone(nm, selection, this._restoring ? this._restoreNoise ?? null : null).then(res=>{
+          if(!current()) return;
+          if(!res?.ok) throw new Error(res?.msg||'Timbre unavailable');
+          this._loadingTone=false;
+          this._toneCaps={id, attack:res.has_attack, noise:res.has_noise};
+          this.setState({curTone:nm});
+          this.syncWorkspace?.();
+        }).catch(err=>{
+          if(!current()) return;
+          this.toast(err.message||'Timbre unavailable','err');
+          if(nm!=='__default__') this.pickTimbre('tone:__default__');
+        });
+      } else this.setState({curTone:nm});
     }
     else {
-      // render-only (DDSP) timbre: the backend builds a live stand-in so the keys play it too
+      this._loadingTone=false;
       this._liveProxy=''; this.setState({liveProxy:''});
-      if(api&&api.load_timbre_proxy) api.load_timbre_proxy(id).then(res=>{
-        if(this._pairNow!==id){                                           // the user moved on while it loaded:
-          const cur=this._pairNow||''; if(res&&res.ok&&cur.startsWith('tone:')&&api.load_tone) api.load_tone(cur.slice(5)).catch(()=>{});   // put the engine back on the current tone
-          return; }
-        if(res&&res.ok){ this._liveProxy=id; this.setState({liveProxy:id}); this.syncToneCard(id); }
-        else if(res&&res.msg) this.toast(res.msg,'err');
-      }).catch(()=>{});
+      const trained=this.swap.trained();
+      const load=trained?'load_trained_timbre':'load_timbre_proxy';
+      const resonant=document.getElementById('capturedResonance')?.checked !== false;
+      const detailed=document.getElementById('phraseDetail')?.checked !== false;
+      const noiseMode=()=>document.getElementById('toneNoise')?.value || 'balanced';
+      const noise=noiseMode();
+      const motionEnabled=()=>document.getElementById('gestureColour')?.checked !== false;
+      const registerEnabled=()=>document.getElementById('registerShape')?.checked !== false;
+      const register=registerEnabled();
+      const dynamicEnabled=()=>document.getElementById('dynamicTone')?.checked !== false;
+      const dynamic=dynamicEnabled();
+      const acousticEnabled=()=>document.getElementById('acousticTone')?.checked !== false;
+      const acoustic=acousticEnabled();
+      const spanEnabled=()=>document.getElementById('spanTone')?.checked !== false;
+      const pitchSpan=spanEnabled();
+      const continuousEnabled=()=>document.getElementById('continuousTone')?.checked !== false;
+      const continuous=continuousEnabled();
+      const contrastEnabled=()=>document.getElementById('contrastTone')?.checked !== false;
+      const contrast=contrastEnabled();
+      const coupled=motionEnabled();
+      const options=trained ? [id,resonant,detailed,noise,coupled,register,dynamic,acoustic,pitchSpan,continuous,contrast] : [id];
+      if(api&&api[load]) api[load](...options,selection).then(res=>{
+        if(!current()) return;
+        if(res&&res.ok){
+          this._liveProxy=id;
+          this._nativeTone=res.native && detailed && resonant ? id : '';
+          this._matchedId=(res.matched||res.native)?id:'';
+          if(this._matchedId && this._routeOverride==null){
+            const mode=document.getElementById('prLiveTone');
+            if(mode) mode.checked=true;
+            if(window.quillPiano) window.quillPiano.syncPerformance();
+          }
+          this.setState({liveProxy:id,usingModel:!!res.trained,captureSpectrum:!!res.capture_spectrum}); this.swap.paint();
+          this.syncWorkspace?.();
+        }
+        else { this.toast((res&&res.msg)||'Model unavailable','err'); this.pickTimbre('tone:__default__'); }
+      }).catch(()=>{ if(current()){ this.toast('Model unavailable','err'); this.pickTimbre('tone:__default__'); } });
     }
-    this.syncToneCard(id);
     if(window.quillPiano&&window.quillPiano.setNeural) window.quillPiano.setNeural(id);
+    this.syncWorkspace?.();
     this.saveSessionSoon();
-  }
-  // the TONE · COLOUR card follows the selected timbre. A render-only timbre (built-in / baked DDSP) shows its own name and colour.
-  // Until its live stand-in is loaded the card notes that the keys still play the previous tone; a tone:* timbre gets its
-  // name from load_tone / the capture hook
-  syncToneCard(id){
-    id=id||this.state.pairTimbre||'tone:__default__';
-    const RC={violin:[[176,106,82],[106,58,44]], trumpet:[[216,185,116],[138,106,46]], glass:[[169,194,196],[74,87,89]]};
-    const render=!id.startsWith('tone:');
-    this._renderCols = render ? (RC[id]||[[126,200,201],[63,106,107]]) : null;
-    const sub=document.getElementById('quillToneSub');
-    const pending=render && this._liveProxy!==id;
-    if(sub){ sub.style.display=pending?'block':'none'; sub.textContent=pending?('loading · keys: '+this.toneDisp(this.state.curTone)):''; }
-    if(render){ const el=document.getElementById('quillToneName'); const nm=id.startsWith('ddsp:')?id.slice(5):this.timbreDisp(id);
-      if(el&&el.textContent!==nm){ el.textContent=nm; el.classList.remove('nameSwap'); void el.offsetWidth; el.classList.add('nameSwap'); } }
   }
   setPair(timbreId, behavior){ this.pickTimbre(timbreId); this.pickBehavior(behavior||''); this.guide(''); }
   refreshBehaviors(){
+    this._liveList=null;
     const api=window.pywebview&&window.pywebview.api;
-    if(api&&api.list_behavior_sources) api.list_behavior_sources().then(b=>this.setState({behaviors:b||[]})).catch(()=>{});
+    if(api&&api.list_behavior_sources) api.list_behavior_sources().then(b=>{
+      b=b||[];
+      const mode=document.getElementById('prLiveTone');
+      if(mode&&!this._checkedLibraries){
+        this._checkedLibraries=true;
+        // The research default for a captured tone needs the violin library.
+        // A distribution without that asset offers the already available live engine.
+        if(!this.state.activeBehavior && !b.some(x=>x.name==='violin' && x.notes>0)) {
+          mode.checked=true;
+          if(window.quillPiano) window.quillPiano.syncPerformance();
+        }
+      }
+      this.setState({behaviors:b.filter(x=>!x.builtin || x.notes>0 || x.model)});
+    }).catch(()=>{});
   }
-  // rules / ♪ labels in the VOICE panel
-  paintLive(name, ready){
-    const el=this.refsMap.liveBehRef; if(!el) return;
-    el.textContent=name?('♪ '+this.behDisp(name)+(ready?'':' ⏳')):'gestures';
-    el.style.color=name?(ready?'#7a5e26':'#b09a6a'):'#9a7c40';
+  keyStatus(available, loading){
+    const status=document.getElementById('quillKeyStatus'), keys=document.getElementById('quillExpressive');
+    if(status&&keys) status.textContent=!keys.checked?'off':loading?'loading':available?'on':'needs a behavior';
   }
-  // the single entry point for choosing a behaviour library: panel click, VOICE switch cycling, piano-roll ♪ cycling; drives both live playing and piano-roll rendering
+  behaviorFailed(message){
+    this._live='';
+    this.setState({activeBehavior:'', behReady:true});
+    window.quillPiano?.setBehavior?.(null);
+    this.syncPairPlayback('');
+    this.syncWorkspace?.();
+    this.keyStatus(false,false);
+    this.toast(message,'err');
+    this.saveSessionSoon();
+  }
+  syncPairPlayback(target){
+    const mode=document.getElementById('prLiveTone');
+    if(mode) {
+      mode.checked=!target || (this._routeOverride ?? (!!this._matchedId && this._matchedId===this._pairNow && this.swap.trained()));
+      if(window.quillPiano) window.quillPiano.syncPerformance();
+    }
+  }
+  // Keep live keys and the score on the same selection. Revision numbers
+  // prevent a slow reply for an earlier choice from replacing a newer one.
   pickBehavior(name, fromRoll){
     const api=window.pywebview&&window.pywebview.api;
-    const target=name||'';   // '' = rules (gesture decisions); clicking the current item again does not deselect
-    this.setState({activeBehavior:target, behReady:!target});
-    setTimeout(()=>{ const el=document.querySelector('.behwrap [data-sel="1"]'); if(el&&el.scrollIntoView) el.scrollIntoView({block:'nearest'}); }, 80);   // keep the active library in view
+    const target=name||'';
+    if(this._live!==target) { this._routeOverride=null; this._techniques=null; }
+    const revision=this._handRevision=(this._handRevision||0)+1;
+    this.setState({activeBehavior:target, behReady:!api?.set_live_behavior});
+    this._pendingPair=null;
     this._live=target;
-    this.paintLive(target, !target);
+    this.swap.notes(0);
+    this.keyStatus(false,!!target);
     if(!fromRoll && window.quillPiano&&window.quillPiano.setBehavior) window.quillPiano.setBehavior(target||null);
+    this.syncPairPlayback(target);
+    this.syncWorkspace?.();
     if(api&&api.set_live_behavior){
-      api.set_live_behavior(target||null).then(r=>{
-        if(r&&r.ready){ this.setState({behReady:true}); this.paintLive(target, true); }
-        else if(r&&!r.ok){ this.setState({activeBehavior:'', behReady:true}); this._live=''; this.paintLive('', true); this.toast((r&&r.msg)||('cannot load '+target),'err'); }
-      }).catch(()=>{});
+      api.set_live_behavior(target||null,revision).then(r=>{
+        if(this._handRevision!==revision || this._live!==target) return;
+        if(r&&r.ready){ this.setState({behReady:true}); this.syncWorkspace?.(); }
+        else if(!r||!r.ok) this.behaviorFailed(r?.msg||('cannot load '+target));
+      }).catch(()=>{ if(this._handRevision===revision && this._live===target) this.behaviorFailed('Could not load behavior'); });
     }
     this.saveSessionSoon();
   }
+  toastHost(){
+    let host=document.getElementById('quillToasts');
+    if(!host){ host=document.createElement('div'); host.id='quillToasts'; host.setAttribute('role','status'); document.body.appendChild(host); }
+    return host;
+  }
   // a toast with one button, disappears automatically after 10 s
   toastAction(msg, btnLabel, fn){
-    let host=document.getElementById('quillToasts');
-    if(!host){ host=document.createElement('div'); host.id='quillToasts'; host.style.cssText='position:fixed;left:50%;bottom:48px;transform:translateX(-50%);display:flex;flex-direction:column;gap:6px;z-index:999;pointer-events:none;'; document.body.appendChild(host); }
-    const t=document.createElement('div'); t.style.cssText='pointer-events:auto;display:flex;align-items:center;gap:14px;font-family:"Spline Sans Mono",monospace;font-size:11px;letter-spacing:.04em;padding:9px 14px;border-radius:7px;background:rgba(26,24,16,.96);color:#e8e0cd;border:1px solid rgba(201,168,106,.45);box-shadow:0 6px 18px rgba(0,0,0,.45);';
-    const m=document.createElement('span'); m.textContent=msg; t.appendChild(m);
-    if(btnLabel){ const b=document.createElement('span'); b.textContent=btnLabel+' →'; b.style.cssText='cursor:pointer;color:#1a1208;background:#c9a86a;padding:5px 10px;border-radius:5px;white-space:nowrap;'; b.onclick=()=>{ try{ fn&&fn(); }finally{ t.remove(); } }; t.appendChild(b); }
-    const x=document.createElement('span'); x.textContent='✕'; x.style.cssText='cursor:pointer;color:#9a8a63;'; x.onclick=()=>t.remove(); t.appendChild(x);
-    host.appendChild(t); setTimeout(()=>t.remove(), 10000);
+    const t=document.createElement('div'), m=document.createElement('span'); t.className='toast'; m.textContent=msg; t.appendChild(m);
+    if(btnLabel){ const b=document.createElement('button'); b.textContent=btnLabel; b.onclick=()=>{ try{ fn&&fn(); }finally{ t.remove(); } }; t.appendChild(b); }
+    const x=document.createElement('button'); x.className='x'; x.textContent='×'; x.setAttribute('aria-label','Dismiss'); x.onclick=()=>t.remove(); t.appendChild(x);
+    this.toastHost().appendChild(t); setTimeout(()=>t.remove(), 10000);
   }
   // unified toast: error / ready / session restored
   toast(msg, kind){
-    let host=document.getElementById('quillToasts');
-    if(!host){ host=document.createElement('div'); host.id='quillToasts'; host.style.cssText='position:fixed;left:50%;bottom:48px;transform:translateX(-50%);display:flex;flex-direction:column;gap:6px;z-index:999;pointer-events:none;'; document.body.appendChild(host); }
-    const err=kind==='err'; const t=document.createElement('div'); t.textContent=msg;
-    t.style.cssText='font-family:"Spline Sans Mono",monospace;font-size:11px;letter-spacing:.06em;padding:7px 14px;border-radius:7px;background:'+(err?'rgba(120,48,40,.94)':'rgba(26,24,16,.94)')+';color:'+(err?'#f3d2c8':'#e8e0cd')+';border:1px solid '+(err?'rgba(208,138,106,.5)':'rgba(176,141,79,.35)')+';box-shadow:0 6px 18px rgba(0,0,0,.45);opacity:0;transition:opacity .2s;';
-    host.appendChild(t); requestAnimationFrame(()=>{ t.style.opacity='1'; }); setTimeout(()=>{ t.style.opacity='1'; }, 80);   // the timer covers a window that gets no animation frames
-    setTimeout(()=>{ t.style.opacity='0'; setTimeout(()=>t.remove(),250); }, err?5000:2600);
+    const t=document.createElement('div'); t.className='toast'+(kind==='err'?' err':''); t.textContent=msg;
+    this.toastHost().appendChild(t); setTimeout(()=>t.remove(), kind==='err'?5000:2600);
   }
   // ---------- session: knobs / ADSR / mode / behaviour library / timbre / piano roll -> assets/session.json ----------
-  collectSession(){
-    const pr=window.quillPiano;
-    return { params:Object.assign({},this.params), adsr:Object.assign({},this.adsrVals), poly:!!this.poly,
+  modelOptions(saved){
+    const options={};
+    for(const id of ['capturedResonance','phraseDetail','toneNoise','gestureColour','registerShape',
+                     'dynamicTone','acousticTone','spanTone','continuousTone','contrastTone']){
+      const el=document.getElementById(id);
+      if(!el) continue;
+      const key=id==='toneNoise'?'value':'checked';
+      if(saved && Object.hasOwn(saved,id)) el[key]=saved[id];
+      options[id]=el[key];
+    }
+    return options;
+  }
+  collectSession(includePiano=true){
+    const pr=includePiano && window.quillPiano;
+    return { output:{...this.output}, model_options:this.modelOptions(), params:Object.assign({},this.params), adsr:Object.assign({},this.adsrVals), poly:!!this.poly,
              live_behavior:this.state.activeBehavior||'', tone:this.state.curTone||'__default__', pair_timbre:this.state.pairTimbre||'tone:__default__', tempo:this.state.tempo,
+             trained_sound:this.swap.trained(),
+             protect_timbre:this.swap.protectedTone(),
+             capture_response:this.swap.adaptedTone(),
+             context_response:this.swap.contextEnabled(),
+             breath_response:this.swap.breathEnabled(),
+             target_response:this.swap.targetEnabled(),
+             position_response:this.swap.positionEnabled(),
+             structure_response:this.swap.structureEnabled(),
+             technique81:this.swap.tech81Enabled(),
+             decision82:this.swap.decisionEnabled(),
+             profile83:this.swap.profileEnabled(),
+             touch84:this.swap.touchEnabled(),
+             phrase85:this.swap.phrase85Enabled(),
+             trajectory86:this.swap.trajectory86Enabled(),
+             evidence87:this.swap.evidence87Enabled(),
+             sequence88:this.swap.sequence88Enabled(),
+             flow_response:this.swap.flowEnabled(),
+             support_response:this.swap.supportEnabled(),
+             modal_response:this.swap.modalEnabled(),
+             nonlinear_response:this.swap.nonlinearEnabled(),
+             response_control:this.swap.responseEnabled(),
+             sequence_motion:this.swap.sequenceEnabled(),
+             action_choice:this.swap.choiceEnabled(),
+             energy_motion:this.swap.energyEnabled(),
+             motion_paths:this.swap.motionEnabled(),
+             resonant_actions:this.swap.resonantEnabled(),
+             held_actions:this.swap.heldEnabled(),
+             portable_behavior:this.swap.portableEnabled(),
+             follow_take:this.swap.following(),
+             learned_behavior:this.swap.learning(),
+             phrase_memory:this.swap.remembering(),
+             player_response:this.swap.responding(),
+             receiver_response:this.swap.receiving(),
+             habits:this.swap.usingHabits(),
+             articulation:this.swap.contextual(),
+             technique_mode:this.swap.technique(),
+             expressive_keys:document.getElementById('quillExpressive').checked,
              piano:(pr&&pr.getState)?pr.getState():undefined };
   }
-  saveSessionSoon(){ if(this._restoring) return; clearTimeout(this._saveT); this._saveT=setTimeout(()=>this.saveSessionNow(), 800); }
-  saveSessionNow(){
-    const api=window.pywebview&&window.pywebview.api; if(!api||!api.save_session||this._restoring) return;
-    try{ const p=api.save_session(this.collectSession()); if(p&&p.catch) p.catch(()=>{}); }catch(e){}
+  saveSessionSoon(){ if(!this._sessionReady || this._restoring) return; clearTimeout(this._saveT); this._saveT=setTimeout(()=>this.saveSessionNow(), 800); }
+  async saveSessionNow(){
+    clearTimeout(this._saveT);
+    const api=window.pywebview&&window.pywebview.api;
+    if(!api?.save_session || !this._sessionReady || this._restoring) return false;
+    this._revision=(this._revision||0)+1;
+    try{
+      const result=await api.save_session(this.collectSession(),this._revision);
+      if(result?.ok) return true;
+      if(result?.msg){ this.toast(result.msg, 'err'); return false; }
+    }catch(e){}
+    this.toast('Session could not be saved. Save MIDI before closing.','err');
+    return false;
+  }
+  confirmClose(){
+    return window.confirm('The latest changes could not be saved. Close without saving?');
+  }
+  async prepareClose(){
+    if(window.quillPiano?.isExporting?.()){ this.toast('Still exporting. Close again when it finishes.','err'); return false; }
+    if(this._savingPair){ this.toast('Saving a recording. Please wait.','err'); return false; }
+    if(this._restoring) return false;
+    if(!this._sessionReady && !this._sessionBlocked) return true;
+    try{
+      await window.quillPiano?.finishRecording();
+      await Promise.all(Array.from(this._writes?.values() || [], write => write.done));
+      if(await this.saveSessionNow()) return true;
+    }catch(e){ this.toast('Could not finish recording.','err'); }
+    return this.confirmClose();
   }
   async restoreSession(){
     if(this._restored) return;
     const api=window.pywebview&&window.pywebview.api; if(!api||!api.load_session) return;
     this._restored=true;
-    let s={}; try{ s=(await api.load_session())||{}; }catch(e){ return; }
+    // WKWebView can fire dirty/unload before the bridge has read the previous take.
+    // Arm persistence only after the state has been applied, even on a slow launch.
     this._restoring=true;
     try{
-      if(s.params){ Object.keys(s.params).forEach(k=>{ if(k in this.params) this.params[k]=s.params[k]; }); this.applyAllKnobs(); }
-      if(s.adsr){ Object.assign(this.adsrVals, s.adsr); this.applyAdsr(); }
+      const s=(await api.load_session())||{};
+      if(s.session_error){
+        this._sessionBlocked=true;
+        this.toast(s.session_error+' Autosave paused.', 'err');
+        return;
+      }
+      if(api.capture_capabilities) api.capture_capabilities().then(info=>{
+        const song=document.getElementById('fromSong');
+        if(song && !info.separate){
+          song.disabled=true;
+          song.title='Requires Demucs and its separation model. Use Open Capture for solo recordings.';
+        }
+      }).catch(()=>{});
+      // Always send a complete state, including on first launch and with partial older sessions.
+      if (this.output && s.output) Object.assign(this.output, s.output);
+      if (this.output && api.set_output) await api.set_output(this.output);
+      if(s.params) for(const k of Object.keys(this.params)) if(k in s.params) this.params[k]=s.params[k];
+      if(s.adsr) Object.assign(this.adsrVals,s.adsr);
+      if(s.model_options) this.modelOptions(s.model_options);
+      if(api.set_param && api.set_adsr) await Promise.all([this.applyAllKnobs(),this.applyAdsr()]);
+      if(typeof s.trained_sound==='boolean') this.swap.restoreModel(s.trained_sound);
+      if(typeof s.held_actions==='boolean' && api.set_held_actions) await this.swap.setHeld(s.held_actions);
+      if(typeof s.sequence_motion==='boolean' && api.set_sequence_motion) await this.swap.setSequence(s.sequence_motion);
+      if(typeof s.response_control==='boolean' && api.set_response_control) await this.swap.setResponseControl(s.response_control);
+      if(typeof s.context_response==='boolean' && api.set_context_response) await this.swap.setContext(s.context_response);
+      if(typeof s.breath_response==='boolean' && api.set_breath_response) await this.swap.setBreath(s.breath_response);
+      if(typeof s.target_response==='boolean' && api.set_target_response) await this.swap.setTarget(s.target_response);
+      if(typeof s.technique81==='boolean' && api.set_technique81) await this.swap.setTech81(s.technique81);
+      if(typeof s.decision82==='boolean' && api.set_decision82) await this.swap.setDecision82(s.decision82);
+      if(typeof s.profile83==='boolean' && api.set_profile83) await this.swap.setProfile83(s.profile83);
+      if(typeof s.touch84==='boolean' && api.set_touch84) await this.swap.setTouch84(s.touch84);
+      if(typeof s.phrase85==='boolean' && api.set_phrase85) await this.swap.setPhrase85(s.phrase85);
+      if(typeof s.trajectory86==='boolean' && api.set_trajectory86) await this.swap.setTrajectory86(s.trajectory86);
+      if(typeof s.evidence87==='boolean' && api.set_evidence87) await this.swap.setEvidence87(s.evidence87);
+      if(typeof s.sequence88==='boolean' && api.set_sequence88) await this.swap.setSequence88(s.sequence88);
+      if(typeof s.structure_response==='boolean' && api.set_structure_response) await this.swap.setStructure(s.structure_response);
+      if(typeof s.position_response==='boolean' && api.set_position_response) await this.swap.setPosition(s.position_response);
+      if(typeof s.flow_response==='boolean' && api.set_flow_response) await this.swap.setFlow(s.flow_response);
+      if(typeof s.support_response==='boolean' && api.set_support_response) await this.swap.setSupport(s.support_response);
+      if(typeof s.modal_response==='boolean' && api.set_modal_response) await this.swap.setModal(s.modal_response);
+      if(typeof s.nonlinear_response==='boolean' && api.set_nonlinear_response) await this.swap.setNonlinear(s.nonlinear_response);
+      if(typeof s.action_choice==='boolean' && api.set_action_choice) await this.swap.setChoice(s.action_choice);
+      if(typeof s.energy_motion==='boolean' && api.set_energy_motion) await this.swap.setEnergy(s.energy_motion);
+      if(typeof s.motion_paths==='boolean' && api.set_motion_paths) await this.swap.setMotion(s.motion_paths);
+      if(typeof s.resonant_actions==='boolean' && api.set_resonant_actions) await this.swap.setResonant(s.resonant_actions);
+      if(typeof s.portable_behavior==='boolean' && api.set_portable_behavior) await this.swap.setPortable(s.portable_behavior);
+      if(typeof s.capture_response==='boolean' && api.set_capture_response) await this.swap.setAdaptation(s.capture_response);
+      if(typeof s.protect_timbre==='boolean' && api.set_timbre_protection) await this.swap.setProtection(s.protect_timbre);
+      if(s.follow_take===true && api.set_follow_take) await this.swap.setFollow(true);
+      if(s.technique_mode && api.set_technique_mode) await this.swap.setTechnique(s.technique_mode);
+      if(s.articulation===true && api.set_articulation) await this.swap.setArticulation(true);
+      if(s.receiver_response===true && api.set_receiver_response) await this.swap.setReceiver(true, s.habits===true);
+      if(s.player_response===true && api.set_player_response) await this.swap.setResponse(true);
+      if(s.phrase_memory===true && api.set_phrase_memory) await this.swap.setMemory(true);
+      if(s.learned_behavior===true && api.set_learned_behavior) await this.swap.setLearned(true);
+      if(typeof s.expressive_keys==='boolean' && api.set_expressive_keys){
+        await api.set_expressive_keys(s.expressive_keys);
+        document.getElementById('quillExpressive').checked=s.expressive_keys;
+        this.keyStatus(false,false);
+      }
       if(typeof s.poly==='boolean' && !!this.poly!==s.poly) this.setMode();
       if(s.tempo){ const t=Math.round(s.tempo); this.setState({tempo:t}); if(window.quillPiano) window.quillPiano.setBPM(t); }
       let pt = s.pair_timbre || (s.tone && s.tone!=='__default__' ? 'tone:'+s.tone : null);
-      if(pt==='tone:_last_capture') pt=null;
-      if(pt) this.pickTimbre(pt);
+      if(pt==='tone:_last_capture') pt='tone:__default__';
       const applyPiano=()=>{ if(window.quillPiano&&window.quillPiano.applyState&&s.piano){ if(s.tempo) window.quillPiano.setBPM(Math.round(s.tempo)); window.quillPiano.applyState(s.piano); } };
-      if(window.quillPiano) applyPiano(); else { let n=0; const w=()=>{ if(window.quillPiano) applyPiano(); else if(n++<50) setTimeout(w,200); }; w(); }
+      while(!window.quillPiano) await new Promise(resolve=>setTimeout(resolve,50));
+      applyPiano();
+      // Older sessions may carry a stale piano.neural. The selected pair owns
+      // both live keys and WAV export. Apply it after the legacy roll state.
+      this._restoreNoise=s.params?.noise;
+      if(pt) this.pickTimbre(pt);
+      this._restoreNoise=null;
       if(s.live_behavior) this.pickBehavior(s.live_behavior);
+      else if(s.live_behavior==='' || !s.piano?.behavior) {
+        if(s.piano?.behavior) window.quillPiano.setBehavior(null);
+        this.syncPairPlayback?.('');
+      } else this.pickBehavior(s.piano.behavior);
+      if(this._live && typeof s.piano?.live_timbre==='boolean'){
+        this._routeOverride=s.piano.live_timbre;
+        this.syncPairPlayback(this._live);
+      }
+      if(s.piano?.recorded_id || s.piano?.original_id)
+        await window.quillPiano?.restorePerformance?.(s.piano);
+      this._sessionReady=true;
       if(s.params||s.piano) this.toast('Session restored');
-    } finally { this._restoring=false; }
+    } catch(e) {
+      this._sessionBlocked=true;
+      this.toast('Session restore failed. Autosave paused to protect your previous take.','err');
+    } finally { this._restoring=false; if(api.desktop_ready) api.desktop_ready(); }
   }
   // one-click demo: folk phrase into the piano roll, timbre glass, behaviour violin, played through piano-roll rendering
   tryDemo(){
@@ -1072,8 +952,14 @@ class Component extends DCLogic {
         // The phrase is written in seconds with 0.4 s as its eighth note, which is 75 BPM. At the old 120 the notes
         // sat between the grid lines and the tempo shown was not the tempo heard.
         pr.setBPM(75); this.setState({tempo:75});
+        pr.resetPerformance();
+        const mode=document.getElementById('prLiveTone');
+        if(mode && (mode.checked || !list.includes('glass') && !this.state.behaviors.some(b=>b.name==='violin'))){
+          mode.checked=true;
+          pr.setNotes(notes); this.toast('TRY IT · live timbre'); pr.play(); return;
+        }
         pr.setNotes(notes); this.setPair(inst, 'violin');
-        this.toast('TRY IT · '+this.timbreDisp(inst)+' × violin — rendering…');
+        this.toast('Rendering the demo with '+this.timbreDisp(inst)+' × violin');
         pr.play();
       }).catch(()=>{ if(api.try_demo) api.try_demo(); });
       return;
@@ -1082,23 +968,27 @@ class Component extends DCLogic {
     if(api.play_notes_neural) api.play_notes_neural(notes, 120.0, 'glass', 'violin');   // fallback without a piano roll: render the same phrase directly
   }
 
+  // The stage is laid out at 1440 × 900 and scaled to the window. Spare width or height goes to the centre.
   fit(){
     const el=this.refsMap.scalerRef; if(!el) return;
-    const s=Math.min(window.innerWidth/1440, window.innerHeight/900);
-    el.style.transform='scale('+s+')';
+    const k=Math.min(window.innerWidth/1440, window.innerHeight/900);
+    el.style.width=window.innerWidth/k+'px'; el.style.height=window.innerHeight/k+'px'; el.style.transform='scale('+k+')';
+    document.documentElement.style.setProperty('--k',k);
+    this.drawAdsr();
   }
 
   // ---------- audio ----------
   ac(){ if(!this._ac){ this._ac=new (window.AudioContext||window.webkitAudioContext)(); this._bus=this._ac.createGain(); this._bus.gain.value=this.params.master; this._comp=this._ac.createDynamicsCompressor(); this._bus.connect(this._comp).connect(this._ac.destination);} if(this._ac.state==='suspended') this._ac.resume(); return this._ac; }
 
   noteOn(midi){
-    if(this.activeMidi.has(midi)) return;
-    this.everPlayed=true;
+    if(this._restoring || this._loadingTone || this.state.behReady===false ||
+       (this._pairNow && !this._pairNow.startsWith('tone:') && this._liveProxy!==this._pairNow) ||
+       this.activeMidi.has(midi)) return;
     if(window.pywebview&&window.pywebview.api&&window.pywebview.api.note_on){   // real engine
       this.activeMidi.add(midi);
       const r=window.pywebview.api.note_on(midi,110,'auto',-1);    // articulation decision happens on the engine side (gesture.py)
       if(r&&r.then) r.then(a=>this.showArt(a));                    // the decision lights the label
-      this.prevMidi=midi; this.setKeyVisual(midi,true);
+      this.prevMidi=midi;
       return;
     }
     const ac=this.ac();
@@ -1139,12 +1029,12 @@ class Component extends DCLogic {
     this.activeMidi.add(midi);
     this.updateArticulation(midi);
     this.prevMidi=midi;
-    this.setKeyVisual(midi,true);
+
   }
   noteOff(midi){
     if(window.pywebview&&window.pywebview.api&&window.pywebview.api.note_off){   // real engine
       window.pywebview.api.note_off(midi);
-      this.activeMidi.delete(midi); this.setKeyVisual(midi,false);
+      this.activeMidi.delete(midi);
       if(this.activeMidi.size===0) this.prevMidi=null;
       return;
     }
@@ -1155,7 +1045,7 @@ class Component extends DCLogic {
     v.g.gain.linearRampToValueAtTime(0, now+R);
     v.osc.stop(now+R+0.05); v.lfo.stop(now+R+0.05); if(v.noiseNode) v.noiseNode.stop(now+R+0.05);
     delete this.voices[midi]; this.activeMidi.delete(midi);
-    this.setKeyVisual(midi,false);
+
     if(this.activeMidi.size===0) this.prevMidi=null;
   }
 
@@ -1163,10 +1053,8 @@ class Component extends DCLogic {
   showArt(art){
     if(!art) return;
     this.curArt=art;
-    if(this.refsMap.artLabelRef) this.refsMap.artLabelRef.textContent=art;
-    var _al=document.getElementById('quillArtLabel'); if(_al) _al.textContent=art;   // direct fallback by id, refs may not be ready yet
-    if(this._chips) this._chips.forEach(c=>{ const on=c.dataset.a===art; c.style.background=on?'#9a7c40':'transparent'; c.style.color=on?'#fff7e6':'#7d7259'; c.style.borderColor=on?'#9a7c40':'rgba(40,34,24,.22)'; });
-    this.glideAnim=performance.now();
+    const label=document.getElementById('quillArtLabel'); if(label) label.textContent=art;
+    if(this._chips) this._chips.forEach(c=>{ c.dataset.on=c.dataset.a===art; });
   }
   // only used by the browser fallback path (no engine), semantics aligned with runtime/gesture.py:
   // ≥3 notes within 80 ms = strum; with a held note ≤2 semitones = legato, otherwise slide
@@ -1182,44 +1070,86 @@ class Component extends DCLogic {
 
   // ---------- knobs / faders ----------
   knobDown(e){
+    if(e.currentTarget.getAttribute('aria-disabled')==='true') return;
     const key=e.currentTarget.dataset.knob; e.preventDefault();
-    document.body.style.cursor='default'; document.body.style.userSelect='none';   // lock the cursor and disable selection while dragging
+    document.body.style.cursor='ns-resize'; document.body.style.userSelect='none';   // lock the cursor and disable selection while dragging
     const y0=e.clientY, v0=this.params[key];
     const mv=(ev)=>{ let v=v0-(ev.clientY-y0)/180; v=Math.max(0,Math.min(1,v)); this.params[key]=v; this.applyKnob(key); if(key==='master'&&this._bus) this._bus.gain.value=v; };
     const up=()=>{ document.body.style.cursor=''; document.body.style.userSelect=''; window.removeEventListener('pointermove',mv); window.removeEventListener('pointerup',up); };
     window.addEventListener('pointermove',mv); window.addEventListener('pointerup',up);
   }
-  applyKnob(key){
-    if(window.pywebview&&window.pywebview.api&&window.pywebview.api.set_param) window.pywebview.api.set_param(key, this.params[key]);  // sync to the engine
-    const v=this.params[key]; const needle=this.refsMap['n_'+key];
+  knobKey(e){
+    if(e.currentTarget.getAttribute('aria-disabled')==='true') return;
+    const step={ArrowUp:.02,ArrowRight:.02,ArrowDown:-.02,ArrowLeft:-.02,PageUp:.1,PageDown:-.1}[e.key]; if(!step) return;
+    e.preventDefault(); const key=e.currentTarget.dataset.knob;
+    this.params[key]=Math.max(0,Math.min(1,this.params[key]+step)); this.applyKnob(key);
+  }
+  applyKnob(key, send=true){
+    const update=send && this.writeControl(key,'set_param',key,this.params[key]);
+    if(!this.refsMap['k_'+key]?.dataset.output)this.paintKnob(key);
+    this.syncWorkspace?.();
+    this.saveSessionSoon();
+    return update;
+  }
+  paintKnob(key){
+    const v=this.params[key]; const needle=this.refsMap['n_'+key], ring=this.refsMap['k_'+key];
     if(needle) needle.style.transform='translateX(-50%) rotate('+(-135+v*270)+'deg)';
     const valEl=this.refsMap['v_'+key];
     if(valEl){
-      if(key==='brightness') valEl.textContent=(v*2-1>=0?'+':'')+((v*2-1)*6).toFixed(1);
+      if(ring?.dataset.gesture && (key==='vibdepth'||key==='vibrate')){
+        const rest=key==='vibdepth' ? .30 : .42, change=(v-rest)/(v>rest?1-rest:rest);
+        valEl.textContent=(key==='vibdepth'?1+change:2**(.5*change)).toFixed(2)+'×';
+      }
+      else if(key==='brightness') valEl.textContent=(v*2-1>=0?'+':'')+((v*2-1)*6).toFixed(1);
       else if(key==='noise') valEl.textContent=Math.round(v*100)+'%';
       else if(key==='vibrate') valEl.textContent=(2+v*8).toFixed(1)+' Hz';
       else if(key==='vibdepth') valEl.textContent=Math.round(v*100)+' %';
-      else if(key==='master') valEl.textContent=(20*Math.log10(Math.max(0.02,v))).toFixed(1)+' dB';
+      else if(key==='master') valEl.textContent=v===0?'Mute':(20*Math.log10(1.4*v)).toFixed(1)+' dB';
       else if(key==='strum') valEl.textContent=Math.round(8+v*70)+' ms';
+      else if(key==='gsens') valEl.textContent=Math.round(20+v*80)+' ms';
       else if(key==='pick') valEl.textContent=v.toFixed(2);
       else if(key==='artint') valEl.textContent='×'+Math.min(2,Math.max(0.3,v*2)).toFixed(1);
     }
-    if(key==='strum'&&this.refsMap.v_strum) this.refsMap.v_strum.textContent=Math.round(8+v*70)+' ms';
-    this.saveSessionSoon();
+    if(ring){ ring.setAttribute('aria-valuemin',0); ring.setAttribute('aria-valuemax',100); ring.setAttribute('aria-valuenow',Math.round(v*100)); if(valEl) ring.setAttribute('aria-valuetext',valEl.textContent); }
   }
-  applyAllKnobs(){ Object.keys(this.params).forEach(k=>this.applyKnob(k)); if(this.refsMap.glideValRef) this.refsMap.glideValRef.textContent=Math.round(20+this.params.gsens*80)+' ms'; }
+  // Bridge calls can complete out of order. Keep one writer per independent control.
+  writeControl(key,method,...args){
+    const api=window.pywebview?.api;
+    if(!api?.[method]) return;
+    const writes=this._writes ||= new Map();
+    const current=writes.get(key);
+    if(current){ current.next=args; return current.done; }
+    const entry={next:args};
+    writes.set(key,entry);
+    entry.done=Promise.resolve().then(async()=>{
+      try {
+        while(entry.next){
+          const next=entry.next;
+          entry.next=null;
+          try {
+            if(await api[method](...next)===false) throw Error();
+          } catch(e){
+            if(!entry.next) this.toast('Could not update sound controls.','err');
+          }
+        }
+      } finally { writes.delete(key); }
+    });
+    return entry.done;
+  }
+  applyAllKnobs(send=true){ return Promise.all(Object.keys(this.params).map(k=>this.applyKnob(k,send))); }
 
   faderDown(e){
     const key=e.currentTarget.dataset.fader; e.preventDefault();
-    document.body.style.cursor='default'; document.body.style.userSelect='none';   // lock the cursor and disable selection while dragging
-    const rect=e.currentTarget.getBoundingClientRect();
+    document.body.style.cursor='ns-resize'; document.body.style.userSelect='none';   // lock the cursor and disable selection while dragging
+    const rect=e.currentTarget.firstChild.getBoundingClientRect();
     const set=(ev)=>{ let v=1-(ev.clientY-rect.top)/rect.height; v=Math.max(0,Math.min(1,v)); this.adsrVals[key]=v; this.applyAdsr(); };
     set(e);
     const up=()=>{ document.body.style.cursor=''; document.body.style.userSelect=''; window.removeEventListener('pointermove',set); window.removeEventListener('pointerup',up); };
     window.addEventListener('pointermove',set); window.addEventListener('pointerup',up);
   }
-  applyAdsr(){
-    if(window.pywebview&&window.pywebview.api&&window.pywebview.api.set_adsr) window.pywebview.api.set_adsr(this.adsrVals.a,this.adsrVals.d,this.adsrVals.s,this.adsrVals.r);  // sync to the engine
+  applyAdsr(send=true){
+    const {a,d,s,r}=this.adsrVals;
+    const update=send && this.writeControl('adsr','set_adsr',a,d,s,r);
     ['a','d','s','r'].forEach(k=>{
       const v=this.adsrVals[k]; const bar=this.refsMap['bar_'+k], h=this.refsMap['h_'+k];
       if(bar) bar.style.height=(v*100)+'%';
@@ -1227,120 +1157,50 @@ class Component extends DCLogic {
     });
     this.drawAdsr();
     this.saveSessionSoon();
+    return update;
   }
-
-  toggleCapture(){
-    this.recording=!this.recording;
-    const btn=this.refsMap.recBtnRef, lbl=this.refsMap.recLabelRef;
-    if(this.recording){ this.recT0=performance.now(); if(btn) btn.style.animation='recring 1.1s infinite'; }
-    else { if(btn) btn.style.animation=''; this.flashTone(); if(lbl) lbl.textContent='PRESS TO CAPTURE · ≤ 60 s'; }
-  }
-  flashTone(){ this._toneFlash=performance.now(); }
 
   // SOLO: overlapping keys give legato/slide (default); POLY: overlapping keys form chords
   setMode(){
     this.poly=!this.poly;
+    this.swap.paint();
     if(window.pywebview&&window.pywebview.api&&window.pywebview.api.set_voice_mode)
       window.pywebview.api.set_voice_mode(this.poly?'poly':'solo');
-    if(this.refsMap.modeRef) this.refsMap.modeRef.textContent=this.poly?'poly':'solo';
+    if(this.refsMap.modeRef) this.refsMap.modeRef.textContent=this.poly?'Poly':'Solo';
     this.saveSessionSoon();
   }
 
-  // live playing: cycle between rules (gesture decisions) and each behaviour library
-  async toggleLive(){
-    const api=window.pywebview&&window.pywebview.api; if(!api||!api.set_live_behavior) return;
-    if(!this._liveList){ try{ this._liveList=(await api.list_behavior_sources()).map(s=>s.name); }catch(e){ this._liveList=['violin','guitar']; } }
-    const all=[''].concat(this._liveList); const i=all.indexOf(this.state.activeBehavior||''); const next=all[(i+1)%all.length];
-    this.pickBehavior(next);
-  }
-
   // ---------- builders ----------
-  buildKeyboard(){
-    const host=this.refsMap.keyboardRef; if(!host) return;
-    host.innerHTML='';
-    const startW=48; const whites=[]; const pat=[0,2,4,5,7,9,11];
-    for(let oct=0; oct<3; oct++){ pat.forEach(p=> whites.push(startW+oct*12+p)); }
-    whites.push(startW+36);
-    const blackOffsets={1:1,3:2,6:4,8:5,10:6};
-    const wWidth=100/whites.length;
-    whites.forEach((midi,idx)=>{
-      const k=document.createElement('div');
-      k.style.cssText='flex:1;background:linear-gradient(180deg,#f4eee4,#e2d8c0);border-radius:0 0 4px 4px;box-shadow:inset 0 -3px 6px rgba(120,100,60,.18),0 2px 3px rgba(0,0,0,.3);cursor:pointer;position:relative;';
-      k.dataset.midi=midi; k.dataset.white='1';
-      this.wireKey(k,midi);
-      host.appendChild(k);
-    });
-    // black keys
-    const blacks=[];
-    for(let oct=0; oct<3; oct++){ [1,3,6,8,10].forEach(p=> blacks.push(startW+oct*12+p)); }
-    blacks.forEach(midi=>{
-      const within=((midi-startW)%12); const oct=Math.floor((midi-startW)/12);
-      const wIndexBefore = oct*7 + ({1:1,3:2,6:4,8:5,10:6}[within]);
-      const k=document.createElement('div');
-      k.style.cssText='position:absolute;top:0;width:'+(wWidth*0.62)+'%;height:60%;background:linear-gradient(180deg,#2a2418,#141009);border-radius:0 0 3px 3px;box-shadow:0 3px 5px rgba(0,0,0,.5);cursor:pointer;z-index:2;';
-      k.style.left='calc('+(wIndexBefore*wWidth)+'% - '+(wWidth*0.31)+'%)';
-      k.dataset.midi=midi;
-      this.wireKey(k,midi);
-      host.appendChild(k);
-    });
-  }
-  wireKey(k,midi){
-    k.addEventListener('pointerdown',(e)=>{ e.preventDefault(); this.noteOn(midi); });
-    k.addEventListener('pointerup',()=>this.noteOff(midi));
-    k.addEventListener('pointerleave',(e)=>{ if(e.buttons) this.noteOff(midi); });
-    this._keyEls=this._keyEls||{}; this._keyEls[midi]=k;
-  }
-  setKeyVisual(midi,on){
-    const k=this._keyEls&&this._keyEls[midi]; if(!k) return;
-    const white=k.dataset.white;
-    if(on){ k.style.background=white?'linear-gradient(180deg,#e9d6a8,#caa86a)':'linear-gradient(180deg,#9a7c40,#6f5526)'; }
-    else { k.style.background=white?'linear-gradient(180deg,#f4eee4,#e2d8c0)':'linear-gradient(180deg,#2a2418,#141009)'; }
-  }
-
-  buildFaders(){
-    const host=this.refsMap.adsrFadersRef; if(!host) return; host.innerHTML='';
-    [['a','A'],['d','D'],['s','S'],['r','R']].forEach(([key,label])=>{
-      const col=document.createElement('div');
-      col.style.cssText='display:flex;flex-direction:column;align-items:center;height:100%;cursor:default;';
-      col.dataset.fader=key;
-      col.addEventListener('pointerdown',(e)=>this.faderDown(e));
-      // recessed slot track
-      const track=document.createElement('div');
-      track.style.cssText='flex:1;width:6px;border-radius:3px;background:linear-gradient(90deg,#cfc6b1,#e6ddc9 45%,#cfc6b1);box-shadow:inset 0 1px 3px rgba(40,34,24,.45),inset 0 -1px 0 rgba(255,255,255,.4),0 1px 0 rgba(255,255,255,.5);position:relative;display:flex;align-items:flex-end;overflow:visible;';
-      // filled portion below handle
-      const bar=document.createElement('div');
-      bar.style.cssText='width:100%;border-radius:3px;background:linear-gradient(#edafb8,#b06a72);box-shadow:inset 0 1px 1px rgba(255,225,228,.5);height:'+(this.adsrVals[key]*100)+'%;';
-      // machined metal thumb (matches knobs)
-      const handle=document.createElement('div');
-      handle.style.cssText='position:absolute;left:50%;bottom:'+(this.adsrVals[key]*100)+'%;transform:translate(-50%,50%);width:13px;height:7px;border-radius:2px;'+
-        'background:radial-gradient(circle at 50% 30%,rgba(255,246,224,.18),rgba(255,246,224,0) 55%),conic-gradient(from 0deg,#34302a,#47423a,#272320,#47423a,#2b2722,#1b1814,#47423a,#272320,#34302a),#2a2620;'+
-        'box-shadow:0 0 0 1px #0c0a07,0 0 0 2px #3b3e44,0 2px 5px rgba(0,0,0,.5),inset 0 1px 1px rgba(255,240,210,.25),inset 0 -2px 4px rgba(0,0,0,.55);';
-      track.appendChild(bar); track.appendChild(handle);
-      const lbl=document.createElement('div'); lbl.style.cssText='margin-top:9px;font-family:\'Spline Sans Mono\',monospace;font-size:11px;letter-spacing:.08em;color:#7a5e26;font-weight:500;'; lbl.textContent=label;
-      col.appendChild(track); col.appendChild(lbl); host.appendChild(col);
-      this.refsMap['bar_'+key]=bar; this.refsMap['h_'+key]=handle;
-    });
-  }
   buildVoiceGrid(){
     const host=this.refsMap.voiceGridRef; if(!host) return; host.innerHTML='';
     this._voiceCells=[];
-    for(let i=0;i<16;i++){ const c=document.createElement('div'); c.style.cssText='aspect-ratio:1;border-radius:3px;background:rgba(40,34,24,.13);transition:background .12s,box-shadow .12s;'; host.appendChild(c); this._voiceCells.push(c); }
+    for(let i=0;i<16;i++){ const c=document.createElement('div'); host.appendChild(c); this._voiceCells.push(c); }
+  }
+  buildFaders(){
+    const host=this.refsMap.adsrFadersRef; if(!host) return; host.innerHTML='';
+    [['a','A','Attack'],['d','D','Decay'],['s','S','Sustain'],['r','R','Release']].forEach(([key,label,name])=>{
+      const col=document.createElement('div'); col.className='fader'; col.dataset.fader=key; col.title=name;
+      col.tabIndex=0; col.setAttribute('role','slider'); col.setAttribute('aria-label',name); col.setAttribute('aria-valuemin',0); col.setAttribute('aria-valuemax',100);
+      col.innerHTML='<div><b></b><i></i></div><span>'+label+'</span>';
+      col.addEventListener('pointerdown',e=>{ if(col.getAttribute('aria-disabled')!=='true') this.faderDown(e); });
+      col.addEventListener('keydown',(e)=>{ if(col.getAttribute('aria-disabled')==='true') return; const step={ArrowUp:.02,ArrowRight:.02,ArrowDown:-.02,ArrowLeft:-.02,PageUp:.1,PageDown:-.1}[e.key]; if(!step) return;
+        e.preventDefault(); this.adsrVals[key]=Math.max(0,Math.min(1,this.adsrVals[key]+step)); this.applyAdsr(); });
+      host.appendChild(col);
+      this.refsMap['f_'+key]=col; this.refsMap['bar_'+key]=col.querySelector('b'); this.refsMap['h_'+key]=col.querySelector('i');
+    });
   }
   buildChips(){
     const host=this.refsMap.chipsRef; if(!host) return; host.innerHTML='';
-    this._chips=[];
-    ['pluck','slide','legato','strum','vibrato'].forEach(a=>{
-      const c=document.createElement('div'); c.dataset.a=a;
-      c.style.cssText='font-family:Cormorant Garamond,serif;font-style:italic;font-size:15px;padding:2px 12px;border-radius:13px;border:1px solid rgba(176,141,79,.3);color:#a89c80;transition:all .15s;';
-      c.textContent=a; host.appendChild(c); this._chips.push(c);
-    });
+    this._chips=['pluck','slide','legato','strum','vibrato'].map(a=>{ const c=document.createElement('span'); c.dataset.a=a; c.textContent=a; host.appendChild(c); return c; });
   }
 
   // ---------- computer keyboard ----------
   // when focus is in an input box, let typing through instead of treating it as MIDI
   _typing(e){ const t=e.target, tn=t&&t.tagName; return tn==='INPUT'||tn==='TEXTAREA'||tn==='SELECT'||(t&&t.isContentEditable); }
   onKeyDown(e){ if(this._typing(e)) return;
-    if(e.key===' '||e.code==='Space'){ e.preventDefault(); if(e.repeat) return; const pr=window.quillPiano; if(!pr) return; if(this.state.playing){ pr.stop(); this.setState({playing:false}); } else { pr.play(); this.setState({playing:true}); } return; }
+    if((e.key===' '||e.key==='Enter') && e.target?.closest?.('button')) return;
+    if(e.key==='Escape' && this.state.overlay){ this.setState({overlay:null}); return; }
+    if(e.key===' '||e.code==='Space'){ e.preventDefault(); if(e.repeat) return; const pr=window.quillPiano; if(!pr) return; document.getElementById('play').click(); return; }
     if(e.key==='Escape'){ const pr=window.quillPiano; if(pr) pr.stop(); this.setState({playing:false, takeRec:false}); return; }
     const m=this.keymap()[e.key.toLowerCase()]; if(m==null) return; e.preventDefault(); if(e.repeat) return; this.noteOn(m); }
   onKeyUp(e){ if(this._typing(e)) return; const m=this.keymap()[e.key.toLowerCase()]; if(m==null) return; e.preventDefault(); this.noteOff(m); }
@@ -1351,26 +1211,12 @@ class Component extends DCLogic {
     // once the piano roll is ready, push BPM, metronome, count-in and time signature to it once
     if(window.quillPiano && !this._pSync){ this._pSync=true;
       window.quillPiano.setBPM(this.state.tempo); window.quillPiano.setMetro(this.state.metro); window.quillPiano.setCountin(this.state.countin); window.quillPiano.setTimeSig(this.state.tsig); }
-    this.t+=1; const now=performance.now(); this._lastFrame=now;
+    const now=performance.now(); this._lastFrame=now;
     try{ this.drawSource(now); this.drawTone(now); this.drawTilt(); this.drawGlide(now); }catch(e){}   // one failed draw must not stop the loop
-    // voices (hero demo lights a few until first real note)
-    const realN=this.activeMidi.size;
-    const n = realN || ((!this.everPlayed)? (3+Math.round(Math.sin(now/900))) : 0);
-    if(this._voiceCells){ this._voiceCells.forEach((c,i)=>{ const on=i<n; c.style.background=on?'linear-gradient(#a9c2c4,#4a5759)':'rgba(40,34,24,.13)'; c.style.boxShadow=on?'0 0 6px rgba(122,150,152,.5)':'none'; }); }
-    // meters
-    const lvl=n>0?(0.3+0.5*Math.abs(Math.sin(now/180))):Math.max(0,(this._meter||0)-0.02);
-    this._meter=lvl;
-    if(this.refsMap.meterLRef) this.refsMap.meterLRef.style.width=(8+lvl*88)+'%';
-    if(this.refsMap.meterRRef) this.refsMap.meterRRef.style.width=(8+lvl*0.9*88)+'%';
-    // recording timer
-    if(this.recording && this.refsMap.recLabelRef){ const s=((now-this.recT0)/1000); this.refsMap.recLabelRef.textContent='● CAPTURING  '+s.toFixed(1)+' s'; }
-    // while the capture window records: the seal ring breathes and the label syncs
-    const _sb=this.refsMap.recBtnRef, _sl=this.refsMap.recLabelRef;
-    if(_sb) _sb.classList.toggle('capturing', !!this._capActive);
-    if(_sl && !this.recording){
-      if(this._capActive){ _sl.textContent='● CAPTURING…'; this._capLbl=true; }
-      else if(this._capLbl){ _sl.textContent='PRESS TO CAPTURE · ≤ 60 s'; this._capLbl=false; }
-    }
+    if(this._voiceCells){ const n=this.activeMidi.size; if(n!==this._cellsOn){ this._cellsOn=n; this._voiceCells.forEach((c,i)=>{ c.dataset.on=i<n; }); } }
+    const seal=this.refsMap.recBtnRef, label=this.refsMap.recLabelRef;
+    if(seal) seal.classList.toggle('capturing', !!(this.recording||this._capActive));
+    if(label&&this.recording) label.textContent='● CAPTURING  '+((now-this.recT0)/1000).toFixed(1)+' s · PRESS TO STOP';
     this.raf=requestAnimationFrame(this._loop);
   }
 
@@ -1382,6 +1228,13 @@ class Component extends DCLogic {
     if(c.width!==w||c.height!==h){ c.width=w; c.height=h; }
     const x=c.getContext('2d'); x._w=c.width; x._h=c.height; return x; }
 
+  // illustrations of the Brightness, envelope and Slide settings, drawn from the control values
+  strokeLine(x, pts, color, fill){
+    const d=Math.min(window.devicePixelRatio||1,2);
+    x.beginPath(); pts.forEach((p,i)=> i?x.lineTo(p[0],p[1]):x.moveTo(p[0],p[1]));
+    x.strokeStyle=color; x.lineWidth=2.4*d; x.lineJoin='round'; x.lineCap='round'; x.stroke();
+    if(fill){ const g=x.createLinearGradient(0,0,0,x._h); g.addColorStop(0,'rgba('+fill+',.36)'); g.addColorStop(1,'rgba('+fill+',.03)'); x.lineTo(pts[pts.length-1][0],x._h); x.lineTo(pts[0][0],x._h); x.closePath(); x.fillStyle=g; x.fill(); }
+  }
   drawSource(now){
     const x=this.cctx('srcCanvasRef'); if(!x) return; const W=x._w,H=x._h; x.clearRect(0,0,W,H);
     // 1) while the capture window records: scroll the input level, newest on the right
@@ -1416,7 +1269,6 @@ class Component extends DCLogic {
     for(let i=0;i<=W;i+=3){ const y=H/2+Math.sin(i*0.05+now/1400)*H*0.05*(0.55+0.45*Math.sin(i*0.012)); i?x.lineTo(i,y):x.moveTo(0,y); }
     x.stroke();
   }
-
   drawTone(now){
     const x=this.cctx('toneCanvasRef'); if(!x) return; const W=x._w,H=x._h; x.clearRect(0,0,W,H);
     // metallic paint, same formula as the timbre library colour cards: dark -> cool silver steel, mid -> champagne gold, bright -> rose gold;
@@ -1446,9 +1298,26 @@ class Component extends DCLogic {
     // capture inhale ripple
     if(this._toneFlash){ const dt=(now-this._toneFlash)/700; if(dt<1){ x.strokeStyle='rgba(255,250,235,'+(0.6*(1-dt))+')'; x.lineWidth=2; x.beginPath(); x.arc(W*0.5,H*0.5,dt*W*0.6,0,Math.PI*2); x.stroke(); } else this._toneFlash=0; }
   }
-
   drawTilt(){
     const x=this.cctx('tiltCanvasRef'); if(!x) return; const W=x._w,H=x._h; x.clearRect(0,0,W,H);
+    if(this.refsMap.k_brightness?.dataset.output==='tilt' && this.shelfDB){
+      const sr=this.state.devices?.engine?.sr||44100, tilt=this.output.tilt;
+      const key=[sr,W,H,tilt].join('/');
+      // drawTilt also runs on animation frames. Reuse the response between edits.
+      const pad=12, mid=H/2, end=Math.min(20000,sr/2);
+      const px=f=>pad+(W-2*pad)*Math.log(f/100)/Math.log(end/100);
+      const py=f=>mid-(mid-pad)*this.shelfDB(tilt,f,sr)/6;
+      x.strokeStyle='rgba(138,109,48,.16)'; x.lineWidth=1;
+      for(const f of [100,1000,10000]){x.beginPath();x.moveTo(px(f),pad);x.lineTo(px(f),H-pad);x.stroke();}
+      for(const y of [pad,mid,H-pad]){x.beginPath();x.moveTo(pad,y);x.lineTo(W-pad,y);x.stroke();}
+      if(this._shelfPlot?.key!==key){
+        this._shelfPlot={key,pts:Array.from({length:129},(_,i)=>[pad+i*(W-2*pad)/128,py(100*(end/100)**(i/128))])};
+      }
+      this.strokeLine(x,this._shelfPlot.pts,'#56787b','122,150,152');
+      x.strokeStyle='#af635c';x.setLineDash([3,4]);x.beginPath();x.moveTo(px(1600),pad);x.lineTo(px(1600),H-pad);x.stroke();x.setLineDash([]);
+      x.fillStyle='#4a5759';x.beginPath();x.arc(px(1600),py(1600),4,0,2*Math.PI);x.fill();
+      return;
+    }
     const pad=10; const cut=400+this.params.brightness*7000; const cutX=pad+(Math.log(cut/200)/Math.log(20000/200))*(W-2*pad);
     // log grid
     x.strokeStyle='rgba(138,109,48,.10)'; x.lineWidth=1;
@@ -1458,22 +1327,37 @@ class Component extends DCLogic {
     const grad=x.createLinearGradient(0,0,0,H); grad.addColorStop(0,'rgba(122,150,152,.30)'); grad.addColorStop(1,'rgba(122,150,152,.02)');
     x.beginPath();
     const ptY=(t)=>{ const fx=200*Math.pow(20000/200,t); const ratio=fx/cut; const roll=1/Math.sqrt(1+Math.pow(ratio,3)); const air=this.params.noise*0.22*Math.max(0,(t-0.55)); let mag=roll+air; mag=Math.max(0.02,Math.min(1.05,mag)); return (H-pad)-(H-2*pad)*mag; };
-    for(let i=0;i<=W;i+=3){ const t=i/W; const y=ptY(t); if(i===0)x.moveTo(i,y);else x.lineTo(i,y);} 
+    for(let i=0;i<=W;i+=3){ const t=i/W; const y=ptY(t); if(i===0)x.moveTo(i,y);else x.lineTo(i,y);}
     x.lineTo(W-pad,H-pad); x.lineTo(pad,H-pad); x.closePath(); x.fillStyle=grad; x.fill();
     x.beginPath(); for(let i=0;i<=W;i+=3){ const t=i/W; const y=ptY(t); if(i===0)x.moveTo(i,y);else x.lineTo(i,y);} x.save(); x.shadowColor='rgba(122,150,152,.6)'; x.shadowBlur=9; const lgT=x.createLinearGradient(0,0,W,0); lgT.addColorStop(0,'#4a5759'); lgT.addColorStop(.5,'#a9c2c4'); lgT.addColorStop(1,'#4a5759'); x.strokeStyle=lgT; x.lineWidth=2.8; x.lineJoin='round'; x.stroke(); x.restore();
     // cutoff handle
     x.strokeStyle='rgba(180,70,60,.55)'; x.setLineDash([3,4]); x.beginPath(); x.moveTo(cutX,pad); x.lineTo(cutX,H-pad); x.stroke(); x.setLineDash([]);
     x.fillStyle='#4a5759'; x.beginPath(); x.arc(cutX, ptY((Math.log(cut/200)/Math.log(20000/200))), 4,0,Math.PI*2); x.fill();
   }
-
   drawAdsr(){
-    const x=this.cctx('adsrCanvasRef'); if(!x) return; const W=x._w,H=x._h; x.clearRect(0,0,W,H);
-    const pad=11; const a=this.adsrVals.a,d=this.adsrVals.d,s=this.adsrVals.s,r=this.adsrVals.r;
+    const model=this.refsMap.f_a?.dataset.output==='soften';
+    if(!model)['a','d','s','r'].forEach(k=>{ const el=this.refsMap['f_'+k]; if(el) el.setAttribute('aria-valuenow',Math.round(this.adsrVals[k]*100)); });
+    const x=this.cctx('adsrCanvasRef'); if(!x||x._w<4) return; const W=x._w,H=x._h; x.clearRect(0,0,W,H);
+    // A/D show fade and settle, S is a relative gain. R indicates the
+    // fraction retained, not a prediction of an instrument's decay time.
+    const pad=11, o=this.output;
+    const scale=Math.min(window.devicePixelRatio||1,2);
+    const plotHeight=model?H-35*scale:H;
+    const {a,d,s,r}=model?{a:o.soften,d:o.settle,s:10**(.6*(o.body-1)),r:1-.9*o.trim}:this.adsrVals;
     x.strokeStyle='rgba(138,109,48,.10)'; x.lineWidth=1;
-    for(let gy=0;gy<=2;gy++){ const yy=pad+(H-2*pad)*gy/2; x.beginPath(); x.moveTo(pad,yy); x.lineTo(W-pad,yy); x.stroke(); }
-    const x0=pad, xa=pad+(W-2*pad)*0.26*a+9, xd=xa+(W-2*pad)*0.22*d+7, xs=W*0.64, xr=W-pad;
-    const yTop=pad, yBot=H-pad, ys=yBot-(yBot-yTop)*s;
+    for(let gy=0;gy<=2;gy++){ const yy=pad+(plotHeight-2*pad)*gy/2; x.beginPath(); x.moveTo(pad,yy); x.lineTo(W-pad,yy); x.stroke(); }
+    const x0=pad, xs=W*0.64;
+    const xa=model?pad+(xs-pad)*.16*a/1.2:pad+(W-2*pad)*0.26*a+9;
+    const xd=model?xa+(xs-pad)*(.025+.95*d)/1.2:xa+(W-2*pad)*0.22*d+7;
+    const xr=xs+(W-pad-xs)*(model?r:.08+.92*r);
+    const yTop=pad, yBot=plotHeight-pad, ys=yBot-(yBot-yTop)*s;
     const pts=[[x0,yBot],[xa,yTop],[xd,ys],[xs,ys],[xr,yBot]];
+    if(model){
+      x.font=(11*scale)+'px "Spline Sans Mono",monospace';x.fillStyle='#775047';
+      const labels=['A '+Math.round(o.soften*160)+' ms','D '+Math.round(25+950*o.settle)+' ms',
+        'S '+((o.body-1)*12).toFixed(1)+' dB','R '+Math.round(100-90*o.trim)+'%'];
+      labels.forEach((label,i)=>x.fillText(label,pad+(i%2)*(W/2-pad),H-(i<2?23:8)*scale,W/2-pad-4));
+    }
     const g=x.createLinearGradient(0,yTop,0,yBot); g.addColorStop(0,'rgba(176,106,114,.34)'); g.addColorStop(1,'rgba(176,106,114,.02)');
     x.beginPath(); pts.forEach((p,i)=> i?x.lineTo(p[0],p[1]):x.moveTo(p[0],p[1])); x.lineTo(x0,yBot); x.closePath(); x.fillStyle=g; x.fill();
     x.save(); x.shadowColor='rgba(176,106,114,.7)'; x.shadowBlur=10;
@@ -1481,21 +1365,16 @@ class Component extends DCLogic {
     x.strokeStyle=lg; x.lineWidth=2.6; x.lineJoin='round'; x.beginPath(); pts.forEach((p,i)=> i?x.lineTo(p[0],p[1]):x.moveTo(p[0],p[1])); x.stroke(); x.restore();
     pts.slice(1,4).forEach(p=>{ x.fillStyle='#7a3f47'; x.beginPath(); x.arc(p[0],p[1],3.6,0,Math.PI*2); x.fill(); x.fillStyle='#f0d2c0'; x.beginPath(); x.arc(p[0],p[1],1.7,0,Math.PI*2); x.fill(); });
   }
-
   drawGlide(now){
-    const x=this.cctx('glideCanvasRef'); if(!x) return; const W=x._w,H=x._h; x.clearRect(0,0,W,H);
-    x.strokeStyle='rgba(176,141,79,.14)'; x.lineWidth=1;
-    for(let gy=H*0.25; gy<H; gy+=H*0.25){ x.beginPath(); x.moveTo(0,gy); x.lineTo(W,gy); x.stroke(); }
-    const playing=this.activeMidi.size>0; const sens=this.params.gsens;
-    x.strokeStyle='#7a9698'; x.lineWidth=2.4; x.beginPath();
-    for(let i=0;i<W;i++){ const t=i/W; const k=1/(1+Math.exp(-(t*12-6)/ (0.4+sens))); let y=H*0.78-(H*0.56)*k; if(playing){ y+=Math.sin(t*30+now/120)*this.params.vibdepth*6; } if(i===0)x.moveTo(i,y);else x.lineTo(i,y);} x.stroke();
-    // head dot
-    const hx=((now/26)%W); x.fillStyle='rgba(111,174,122,.9)';
+    const x=this.cctx('glideCanvasRef'); if(!x||x._w<4) return; const W=x._w,H=x._h; x.clearRect(0,0,W,H);
+    const playing=this.activeMidi.size>0, sens=this.params.gsens, pts=[];
+    for(let i=0;i<=120;i++){ const t=i/120, k=1/(1+Math.exp(-(t*12-6)/(0.4+sens))); let y=H*0.82-H*0.64*k; if(playing) y+=Math.sin(t*30+now/120)*this.params.vibdepth*6; pts.push([4+(W-8)*t,y]); }
+    this.strokeLine(x,pts,'#7a9698');
   }
 
 }
 </script>
-<script src="./pianoroll.js?v=14"></script>
+<script src="./pianoroll.js?v=15"></script>
 <script>
 // drag a file anywhere onto the main window to capture
 (function(){
@@ -1503,19 +1382,28 @@ class Component extends DCLogic {
   var veil=null;
   function mkVeil(){ if(veil) return veil;
     veil=document.createElement('div');
-    veil.style.cssText='display:none;position:fixed;inset:0;z-index:9999;background:rgba(21,19,14,.86);align-items:center;justify-content:center;text-align:center;border:2px dashed #c9a86a;';
-    veil.innerHTML='<div><div style="font-size:46px;color:#e0c089;">⤓</div><div style="font-family:Cormorant Garamond,serif;font-size:22px;color:#e0c089;margin-top:8px;">Drop to capture its colour</div><div style="font-size:13px;color:#8a7d5f;font-style:italic;margin-top:4px;">audio file · Quill picks the best moment</div></div>';
+    veil.id='dropVeil'; veil.hidden=true; veil.textContent='Drop a MIDI melody or a recording';
     document.body.appendChild(veil); return veil;
   }
   var depth=0;
   window.addEventListener('dragover', function(e){ e.preventDefault(); });
-  window.addEventListener('dragenter', function(e){ e.preventDefault(); depth++; mkVeil().style.display='flex'; });
-  window.addEventListener('dragleave', function(e){ e.preventDefault(); if(--depth<=0){depth=0; if(veil) veil.style.display='none';} });
+  window.addEventListener('dragenter', function(e){ e.preventDefault(); depth++; mkVeil().hidden=false; });
+  window.addEventListener('dragleave', function(e){ e.preventDefault(); if(--depth<=0){depth=0; if(veil) veil.hidden=true;} });
   window.addEventListener('drop', async function(e){
-    e.preventDefault(); depth=0; if(veil) veil.style.display='none';
+    e.preventDefault(); depth=0; if(veil) veil.hidden=true;
     var f=e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
     if(!f||!api()) return;
-    var tn=document.getElementById('quillToneName'), prev=tn?tn.textContent:''; if(tn) tn.textContent='Analysing…';
+    if(f.path && api().open_document){ await api().open_document(f.path); return; }
+    if(/\.midi?$/i.test(f.name)){
+      try{
+        const data=new Uint8Array(await f.arrayBuffer()), chunks=[];
+        for(let i=0;i<data.length;i+=8192) chunks.push(String.fromCharCode(...data.subarray(i,i+8192)));
+        const score=await api().read_midi_drop(btoa(chunks.join('')));
+        if(score.ok) window.quillApplyMidi(score,f.name); else window.quillToast(score.msg,'err');
+      }catch(error){ window.quillToast(String(error),'err'); }
+      return;
+    }
+    window.quillToast&&window.quillToast('Analysing '+f.name);
     var r=null;
     if(f.path && api().capture_path){ r=await api().capture_path(f.path); }
     else if(api().capture_bytes){
@@ -1523,23 +1411,38 @@ class Component extends DCLogic {
       for(var i=0;i<b.length;i++) bin+=String.fromCharCode(b[i]);
       r=await api().capture_bytes(btoa(bin), f.name||'drop');
     }
-    if(!(r&&r.ok)){ if(tn) tn.textContent=prev; if(window.quillToast) window.quillToast((r&&r.msg)||'Capture failed','err'); return; }
+    if(!(r&&r.ok)){ if(window.quillToast) window.quillToast((r&&r.msg)||'Capture failed','err'); return; }
     if(window.quillRefreshTones) window.quillRefreshTones();
   });
 })();
 </script>
 <script>
-// status bar polling: MIDI device name and measured output latency
+// status bar polling: MIDI device, audio output and the latency its driver reports
 (function(){
   function tick(){
     if(window.pywebview&&window.pywebview.api&&window.pywebview.api.get_status){
       window.pywebview.api.get_status().then(function(s){
         var m=document.getElementById('quillMidiName');
-        if(m) m.textContent='MIDI IN · '+(s.midi||'no device');
-        var d=document.getElementById('quillMidiDot');
-        if(d) d.style.color = s.midi? '#6fae7a':'#8a6c2e';
+        if(m) m.textContent=s.midi?'MIDI IN · '+s.midi:'MIDI IN · no device';
+        var d=document.getElementById('midiDot'); if(d) d.dataset.on=!!s.midi;
+        var a=s.audio||{}, au=document.getElementById('quillAudio'); if(au){ document.getElementById('audioDot').dataset.on=!!a.on; au.textContent='AUDIO · '+(a.on?(a.name||'running'):'not running'); au.title=a.on?'Audio output: '+(a.name||'running'):'No audio is reaching a device. Choose an output in the device settings.'; }
         var l=document.getElementById('quillLat');
         if(l) l.textContent=(s.latency_ms!=null? Number(s.latency_ms).toFixed(1):'–');
+        var meter=document.getElementById('quillKeyMeter'), p=s.performance;
+        if(p && p.keys){
+          var ms=function(x){return x==null?'–':x.toFixed(1)+' ms';};
+          var details=['Trained keys · last '+p.keys,
+            'Attack P95  '+ms(p.attack_p95_ms),
+            'Sustains ready  '+p.sustains_ready+'/'+p.keys,
+            'Sustain wait P95  '+ms(p.sustain_wait_p95_ms),
+            'Min. margin  '+ms(p.min_margin_ms),
+            'Short buffers · session  '+p.short_loops].join('\n');
+          if(meter){ meter.hidden=false; meter.textContent=details; }
+          if(l) l.parentElement.title=details;
+        } else {
+          if(meter) meter.hidden=true;
+          if(l) l.parentElement.title='Output latency reported by the audio driver';
+        }
       }).catch(function(){});
     }
     setTimeout(tick, 2000);

@@ -138,30 +138,50 @@ def segment_notes(y, sr, f0, f0_times):
     return notes
 
 
-def extract(wav_path, out_path, verbose=True):
+def extract(wav_path, out_path, verbose=True, *, capture=False):
     y, sr = sf.read(str(wav_path), dtype="float32")
     if y.ndim > 1:
         y = y.mean(axis=1)
     total_dur = len(y) / sr
 
     f0, f0_times = track_f0(y, sr)
-    notes = segment_notes(y, sr, f0, f0_times)
+    if capture:
+        from desktop.capture_behavior import note_motion, segment
+
+        notes = segment(y, sr, f0, f0_times)
+    else:
+        notes = segment_notes(y, sr, f0, f0_times)
     if verbose:
         print(f"{Path(wav_path).name}: {total_dur:.1f}s audio, {len(notes)} notes segmented")
     if not notes:
         raise SystemExit("no notes found: is the recording monophonic and pitched?")
 
+    from analysis.connection import level_db
+
+    # Retain the continuous controls and cross-note levels lost by per-note centering.
+    levels, times = level_db(y, sr)
     feats, trajs, confs, meta = [], [], [], []
     art_counts = {0: 0, 1: 0, 2: 0}
     for i, (t_on, t_off, midi) in enumerate(notes):
-        traj = event_trajectories(y, sr, t_on, t_off)
+        if capture:
+            track, vib = note_motion(f0, f0_times, t_on, t_off)
+            traj = event_trajectories(y, sr, t_on, t_off, track)
+        else:
+            traj = event_trajectories(y, sr, t_on, t_off)
         traj_arr = np.stack([traj[k]["pts"] for k in _TRAJ_KEYS])
         conf_arr = np.array([traj[k]["confidence"] for k in _TRAJ_KEYS], np.float32)
         art = classify_articulation(traj_arr[0], float(conf_arr[0]))
+        if capture:
+            if vib:
+                art = ART_VIBRATO
+            elif art == ART_VIBRATO:
+                art = ART_PLAIN
         art_counts[art] += 1
         prev_gap = float(t_on - notes[i - 1][1]) if i > 0 else 1.0
         next_gap = float(notes[i + 1][0] - t_off) if i < len(notes) - 1 else 1.0
         dur = t_off - t_on
+        lo, hi = np.searchsorted(times, [t_on + dur * 0.2, t_off - dur * 0.2])
+        level = float(np.median(levels[lo:hi])) if hi > lo else float(np.interp(t_on, times, levels))
         feats.append(
             np.array(
                 [
@@ -180,8 +200,10 @@ def extract(wav_path, out_path, verbose=True):
         confs.append(conf_arr)
         meta.append(
             {
+                **({"capture_version": 1, "vibrato": vib} if capture else {}),
                 "src": Path(wav_path).name,
                 "note_idx": i,
+                "level_db": round(level, 3),
                 "t_on": round(t_on, 3),
                 "midi": round(midi, 2),
                 "dur": round(dur, 3),
@@ -199,6 +221,11 @@ def extract(wav_path, out_path, verbose=True):
         confidence=confidence,
         meta=json.dumps(meta),
         traj_keys=list(_TRAJ_KEYS),
+        reference_hz=f0.astype(np.float32),
+        reference_hop=F0_HOP / sr,
+        reference_db=levels.astype(np.float32),
+        reference_level_start=times[0],
+        reference_level_hop=times[1] - times[0],
     )
     if verbose:
         n = len(feats)
@@ -217,9 +244,10 @@ def main():
     ap = argparse.ArgumentParser(description="extract a performance-style library from a recording")
     ap.add_argument("wav", help="monophonic pitched recording (~2 min is enough)")
     ap.add_argument("-o", "--out", default=None, help="output .npz (default: <wav>_style.npz)")
+    ap.add_argument("--capture", action="store_true", help="desktop phrase segmentation and shared pitch track")
     args = ap.parse_args()
     out = args.out or str(Path(args.wav).with_suffix("")) + "_style.npz"
-    extract(args.wav, out)
+    extract(args.wav, out, capture=args.capture)
 
 
 if __name__ == "__main__":

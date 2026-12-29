@@ -1,8 +1,6 @@
-/* Quill Piano Roll: mini-DAW-style editable MIDI piano roll, the desktop editor, backed by window.pywebview.api injected by pywebview.
-   Recording (on-screen, computer keyboard, external MIDI) echoes timing and velocity live; metronome click and count-in; BPM drives the grid.
-   Editing: hover cursor hints, drag to move, drag the right edge to resize, right-click to label articulation or delete, double-click to delete.
-   Playback goes through the real engine, the playhead follows.
-   Viewport: time (horizontal) and pitch (vertical) both scroll; the wheel changes pitch, Shift or horizontal scroll changes time, eased throughout. */
+/* The roll owns the editable score and a link to the original performance.
+   Playback and export must agree on which one is selected. The workspace
+   owns the instrument pair and the list of available behaviors. */
 (function () {
   function init() {
     const cv = document.getElementById('prCanvas');
@@ -24,7 +22,7 @@
 
     const api = () => window.pywebview && window.pywebview.api;
     // notify the main page that the session changed (the main page debounces and persists)
-    const dirty = () => { if (window.quillSessionDirty) { try { window.quillSessionDirty(); } catch (e) {} } };
+    const dirty = (immediate = false) => { if (window.quillSessionDirty) { try { window.quillSessionDirty(immediate === true); } catch (e) {} } };
     const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
     const gridX = () => cv.width - KEYW * dpr;
     const rowH = () => cv.height / VIEW_ROWS;
@@ -66,7 +64,7 @@
 
     // ---- Render loop: playhead, viewport easing, redraw ----
     function renderLoop() {
-      if (playing) { playBeat = renderWait ? 0 : (performance.now() - t0) / 1000 / (60 / bpm); if (playBeat > lastEnd() + 0.12) { if (loopOn && notes.length) { play(); return; } stop(); } else followHead(playBeat); }
+      if (playing) { playBeat = renderWait ? 0 : (performance.now() - t0) / 1000 / (60 / bpm); if (playBeat > (originalEnd || lastEnd() + 0.12)) { if (loopOn && notes.length) { play(); return; } stop(); } else followHead(playBeat); }
       if (recording === true) { recHeadBeat = (performance.now() - recT0) / 1000 / (60 / bpm); followHead(recHeadBeat); }
       let moving = false;
       viewStart += (viewStartTarget - viewStart) * 0.25; if (Math.abs(viewStartTarget - viewStart) < 0.003) viewStart = viewStartTarget; else moving = true;
@@ -79,7 +77,10 @@
     function fit() {
       const r = cv.getBoundingClientRect();
       cv.width = Math.max(1, r.width * dpr); cv.height = Math.max(1, r.height * dpr);
-      VIEW_ROWS = clamp(Math.round((r.height) / 9), 16, 30);   // row height ~9px
+      const rows = VIEW_ROWS;
+      VIEW_ROWS = clamp(Math.round((r.height) / 12), 12, 30);   // row height ~12px
+      const shift = Math.floor(rows / 2) - Math.floor(VIEW_ROWS / 2);   // keep the same pitch in the middle, however often the size changes
+      viewLo += shift; viewLoTarget += shift;
       viewLo = clamp(viewLo, PITCH_LO, maxViewLo()); viewLoTarget = clamp(viewLoTarget, PITCH_LO, maxViewLo());
       draw();
     }
@@ -98,24 +99,33 @@
         if (pc === 0 || pc === 5) ly = y + rh; else if (isBlack(m)) ly = y + rh / 2;
         if (ly !== null) { ctx.beginPath(); ctx.moveTo(0, ly); ctx.lineTo(kw, ly); ctx.stroke(); }
       }
-      const fl = ctx.createLinearGradient(kw - 7 * dpr, 0, kw, 0);
-      fl.addColorStop(0, 'rgba(120,100,60,0)'); fl.addColorStop(1, 'rgba(120,100,60,.20)');
-      ctx.fillStyle = fl; ctx.fillRect(kw - 7 * dpr, 0, 7 * dpr, H);
       const bw = kw * 0.6, bg = ctx.createLinearGradient(0, 0, bw, 0);
       bg.addColorStop(0, '#2a2418'); bg.addColorStop(1, '#141009');
       for (let m = m0; m <= m1; m++) if (isBlack(m)) {
         const y = yOfMidi(m) + rh * 0.06, hh = rh * 0.88;
         ctx.fillStyle = bg; ctx.fillRect(0, y, bw, hh);
-        ctx.fillStyle = 'rgba(255,246,224,.12)'; ctx.fillRect(0, y, bw, Math.max(dpr, hh * 0.22));
-        ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.fillRect(bw - dpr, y, dpr, hh);
       }
-      ctx.strokeStyle = 'rgba(20,16,10,.5)'; ctx.lineWidth = dpr;
+      ctx.strokeStyle = '#0c0a07'; ctx.lineWidth = dpr;
       ctx.beginPath(); ctx.moveTo(kw, 0); ctx.lineTo(kw, H); ctx.stroke();
       for (let m = m0; m <= m1; m++) if (m % 12 === 0) {
         const y = yOfMidi(m);
-        ctx.fillStyle = '#7a5e26'; ctx.font = '600 ' + (8 * dpr) + 'px ui-sans-serif,system-ui';
+        ctx.fillStyle = '#7a5e26'; ctx.font = '600 ' + (9 * dpr) + 'px "Spline Sans Mono",monospace';
         ctx.fillText('C' + (m / 12 - 1), kw * 0.66, y + rh * 0.74);
       }
+    }
+
+    function drawGesture(n, x, y, w, h) {
+      if (!n.art || n.art === 'pluck' || w < 8 * dpr) return;
+      const mid = y + h / 2, a = x + 3 * dpr, b = x + w - 3 * dpr, amp = h * 0.24;
+      ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+      ctx.strokeStyle = '#5e2a33'; ctx.lineWidth = 1.6 * dpr; ctx.lineCap = 'round'; ctx.beginPath();
+      if (n.art === 'vibrato') for (let q = a; q <= b; q += dpr) { const v = mid + Math.sin((q - a) / (2.1 * dpr)) * amp; q === a ? ctx.moveTo(q, v) : ctx.lineTo(q, v); }
+      else if (n.art === 'slide') { const e = Math.min(b, a + 16 * dpr); ctx.moveTo(a, y + h * 0.8); ctx.lineTo(e, mid); ctx.lineTo(b, mid); }
+      else if (n.art === 'legato') { ctx.moveTo(a, mid + amp); ctx.quadraticCurveTo((a + b) / 2, mid - 2.4 * amp, b, mid + amp); }
+      else { ctx.moveTo(a, mid); ctx.lineTo(b, mid); }
+      ctx.stroke();
+      if (n.legato && n.art === 'vibrato') { ctx.beginPath(); ctx.moveTo(x + dpr, y); ctx.lineTo(x + dpr, y + h); ctx.lineWidth = 2.5 * dpr; ctx.stroke(); }
+      ctx.restore();
     }
 
     function draw() {
@@ -125,7 +135,7 @@
       const m0 = Math.floor(viewLo) - 1, m1 = Math.ceil(topF()) + 1;
       for (let m = m0; m <= m1; m++) {                          // row background, black-key rows slightly darker
         const y = yOfMidi(m);
-        ctx.fillStyle = isBlack(m) ? 'rgba(0,0,0,.20)' : 'rgba(255,246,224,.03)';
+        ctx.fillStyle = isBlack(m) ? '#15130e' : '#1d1a14';
         ctx.fillRect(kw, y, W - kw, rh);
       }
       const bFrom = Math.floor(viewStart), bTo = Math.ceil(viewStart + viewLen);
@@ -136,7 +146,7 @@
         ctx.strokeStyle = bar ? 'rgba(176,141,79,.5)' : 'rgba(176,141,79,.18)';
         ctx.lineWidth = bar ? 1.3 * dpr : dpr;
         ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
-        if (bar && b >= 0) { ctx.fillStyle = 'rgba(176,141,79,.5)'; ctx.font = '600 ' + (8 * dpr) + 'px ui-sans-serif'; ctx.fillText('' + (b / BPB + 1), x + 3 * dpr, 10 * dpr); }
+        if (bar && b >= 0) { ctx.fillStyle = '#b9a678'; ctx.font = (10 * dpr) + 'px "Spline Sans Mono",monospace'; ctx.fillText('' + (b / BPB + 1), x + 5 * dpr, 13 * dpr); }
       }
       for (let m = m0; m <= m1; m++) if (m % 12 === 0) {        // horizontal C reference lines
         const y = yOfMidi(m); ctx.strokeStyle = 'rgba(176,141,79,.12)'; ctx.lineWidth = dpr;
@@ -145,14 +155,10 @@
       notes.forEach(n => {
         if (n.start + n.len < viewStart || n.start > viewStart + viewLen || n.midi < viewLo - 1 || n.midi > topF() + 1) return;
         const x = xOfBeat(n.start), y = yOfMidi(n.midi), w = Math.max(2 * dpr, (n.len / viewLen) * gridX());
-        ctx.fillStyle = velColor(n.vel); ctx.fillRect(x, y + dpr, w, rh - 2 * dpr);
-        ctx.fillStyle = 'rgba(255,255,255,.18)'; ctx.fillRect(x, y + dpr, w, Math.max(dpr, rh * 0.13));
-        // articulation marker: left colour bar, slide cyan, vibrato purple, legato cream, straight grey
-        if (n.art === 'straight') { ctx.fillStyle = '#9aa3ad'; ctx.fillRect(x, y + dpr, 2.5 * dpr, rh - 2 * dpr); }
-        if (n.art === 'slide') { ctx.fillStyle = '#7ec8c9'; ctx.fillRect(x, y + dpr, 2.5 * dpr, rh - 2 * dpr); }
-        else if (n.art === 'vibrato') { ctx.fillStyle = '#c9a0e8'; ctx.fillRect(x, y + dpr, 2.5 * dpr, rh - 2 * dpr); }
-        else if (n.art === 'legato') { ctx.fillStyle = '#f0e6cc'; ctx.fillRect(x, y + dpr, 2.5 * dpr, rh - 2 * dpr); }
-        ctx.strokeStyle = 'rgba(40,30,12,.75)'; ctx.lineWidth = dpr; ctx.strokeRect(x + .5 * dpr, y + dpr, w - dpr, rh - 2 * dpr);
+        const top = y + dpr, high = rh - 2 * dpr;
+        ctx.fillStyle = velColor(n.vel); ctx.fillRect(x, top, Math.max(2 * dpr, w - dpr), high);
+        // the note is timbre-coloured; a gesture chosen by hand is drawn on it in the behavior colour
+        drawGesture(n, x, top, w - dpr, high);
       });
       if (recording === true && recHeadBeat >= 0) { const x = xOfBeat(recHeadBeat); ctx.strokeStyle = '#d9544e'; ctx.lineWidth = 1.5 * dpr; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
       if (playing) { const x = xOfBeat(playBeat); ctx.strokeStyle = '#f0e6cc'; ctx.lineWidth = 1.5 * dpr; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
@@ -200,25 +206,22 @@
     function showArtMenu(e, note) {
       e.preventDefault(); closeCtx();
       const m = document.createElement('div');
-      m.style.cssText = 'position:fixed;z-index:9999;background:#1e1c16;border:1px solid rgba(176,141,79,.4);border-radius:6px;padding:4px 0;font-family:"Spline Sans Mono",monospace;font-size:11px;color:#e8e0cd;box-shadow:0 6px 20px rgba(0,0,0,.6);min-width:120px;';
+      m.className = 'notemenu'; m.setAttribute('role', 'menu');
       const items = [
-        { label: 'Auto · library decides', art: 'pluck', color: '#cdc3a8' },
-        { label: '— Straight', art: 'straight', color: '#9aa3ad' },
-        { label: '~ Vibrato', art: 'vibrato', color: '#c9a0e8' },
-        { label: '⤡ Slide', art: 'slide', color: '#7ec8c9' },
-        { label: '⌇ Legato', art: 'legato', color: '#f0e6cc' },
-        { label: 'Legato + vibrato', art: 'vibrato', legato: true, color: '#c9a0e8' },
-        null,
-        { label: '✕ Delete', action: 'del', color: '#d9544e' },
+        { label: 'Let the behavior decide', art: 'pluck' },
+        { label: 'Straight', art: 'straight' },
+        { label: 'Vibrato', art: 'vibrato' },
+        { label: 'Slide', art: 'slide' },
+        { label: 'Strum', art: 'strum' },
+        { label: 'Legato', art: 'legato' },
+        { label: 'Legato and vibrato', art: 'vibrato', legato: true },
+        { label: 'Delete note', action: 'del' },
       ];
       items.forEach(it => {
-        if (!it) { const hr = document.createElement('div'); hr.style.cssText = 'height:1px;margin:3px 8px;background:rgba(176,141,79,.2);'; m.appendChild(hr); return; }
-        const d = document.createElement('div');
-        d.textContent = it.label;
-        const active = it.art && (note.art || 'pluck') === it.art && !!note.legato === !!it.legato;
-        d.style.cssText = 'padding:5px 14px;cursor:pointer;color:' + it.color + ';' + (active ? 'background:rgba(176,141,79,.15);' : '');
-        d.onmouseenter = () => { d.style.background = 'rgba(176,141,79,.18)'; };
-        d.onmouseleave = () => { d.style.background = active ? 'rgba(176,141,79,.15)' : ''; };
+        const d = document.createElement('button');
+        d.textContent = it.label; d.setAttribute('role', it.art ? 'menuitemradio' : 'menuitem');
+        if (it.art) d.setAttribute('aria-checked', (note.art || 'pluck') === it.art && !!note.legato === !!it.legato);
+        else d.className = 'del';
         d.onclick = () => {
           closeCtx();
           if (it.action === 'del') { notes = notes.filter(n => n !== note); }
@@ -232,7 +235,7 @@
         m.appendChild(d);
       });
       m.style.left = Math.min(e.clientX, window.innerWidth - 190) + 'px';
-      m.style.top = Math.min(e.clientY, window.innerHeight - 210) + 'px';
+      m.style.top = Math.min(e.clientY, window.innerHeight - 240) + 'px';
       document.body.appendChild(m);
       ctxMenu = m;
     }
@@ -256,9 +259,48 @@
     let metroOn = false, countinOn = false, loopOn = false;   // loop: restart from the beginning at the end
     let neuralInst = 'tone:__default__';              // the page's starting pair (Synth Pad), so the first Play matches the label; '' = off, else a name from list_instruments
     let instruments = ['violin', 'trumpet', 'guitar', 'glass'];   // default order before the backend returns its list
-    const neuralMode = () => !!neuralInst;
-    const neuralOpts = () => ({ behavior: behaviorSrc || null, traj_gain: trajGain, vibrato_source: vibSource, randomness: vibRandom });
-    let behaviorSrc = '';                             // '' = follow instrument; otherwise a behaviour source name
+    const liveTone = document.getElementById('prLiveTone');
+    const snapRecording = document.getElementById('prSnapRecording');
+    if (snapRecording) {
+      snapRecording.checked = false;
+      snapRecording.onchange = () => dirty();
+    }
+    const performanceMenu = document.getElementById('prPerformance');
+    const dynamicsMenu = document.getElementById('prDynamics');
+    const loadReference = document.getElementById('prReferenceNotes');
+    const performanceMode = () => performanceMenu ? performanceMenu.value : 'classic';
+    const dynamicsMode = () => dynamicsMenu ? dynamicsMenu.value : 'blend';
+    let behaviorSrc = '';
+    function syncPerformance() {
+      // Your keys has no recorded gesture library. Never let Classic substitute one.
+      if (liveTone) {
+        liveTone.disabled = !behaviorSrc;
+        if (!behaviorSrc) liveTone.checked = true;
+      }
+      if (!performanceMenu) return;
+      performanceMenu.disabled = !behaviorSrc;
+      const mode = performanceMode();
+      const live = liveTone && liveTone.checked;
+      document.getElementById('prDynamicsLabel').hidden = live || mode === 'classic';
+      loadReference.hidden = live || mode !== 'reference';
+      document.getElementById('prPerformanceHint').textContent = !behaviorSrc ? 'Select a behavior to use phrase modes.' : live ? (neuralInst.startsWith('tone:') ? 'Written gestures uses note markings. Choose Classic or Phrase for the behavior library.' : 'Live timbre uses the keyboard sound.') :
+        mode === 'reference' ? 'Add a WAV file, then match one note to each detected note.' :
+        mode === 'phrase' ? 'Retrieves gestures in sequence and keeps the MIDI timing.' : '';
+    }
+    if (liveTone) liveTone.onchange = () => { syncPerformance(); window.quillRouteChanged?.(liveTone.checked); dirty(); };
+    if (performanceMenu) performanceMenu.onchange = () => {
+      if (liveTone) { liveTone.checked = false; window.quillRouteChanged?.(false); }
+      if (dynamicsMenu) dynamicsMenu.value = performanceMode() === 'reference' ? 'source' : 'blend';
+      syncPerformance();
+      dirty();
+    };
+    if (dynamicsMenu) dynamicsMenu.onchange = dirty;
+    syncPerformance();
+    const trainedLive = () => liveTone && liveTone.checked && neuralInst &&
+      !neuralInst.startsWith('tone:') && !!document.getElementById('trainedSound')?.checked;
+    const neuralMode = () => !!neuralInst && (!(liveTone && liveTone.checked) || trainedLive());
+    const neuralOpts = () => ({ behavior: behaviorSrc || null, traj_gain: trajGain, vibrato_source: vibSource,
+      randomness: vibRandom, performance: trainedLive()?'keys':performanceMode(), dynamics: dynamicsMode() });
     let trajGain = 1.0;                               // trajectory strength 0.3–2.0
     let vibSource = 'retrieval';                      // 'retrieval' / 'model'
     let vibRandom = 0.3;                              // vibrato randomness 0–1
@@ -273,68 +315,167 @@
     }
     function _sched() { const ac = getAC(); if (!ac) return; const bd = 60 / bpm; while (_nextClick < ac.currentTime + 0.12) { tick((((_clickBeat % BPB) + BPB) % BPB) === 0, _nextClick); _nextClick += bd; _clickBeat++; } _schedTimer = setTimeout(_sched, 25); }
     function startMetro(fromBeat) {
-      if (api() && window.pywebview.api.click_on) { window.pywebview.api.click_on(bpm, BPB); return; }   // sample-accurate engine click
+      if (api() && window.pywebview.api.click_on) { window.pywebview.api.click_on(bpm, BPB, nextTake()); return; }   // sample-accurate engine click
       const ac = getAC(); if (!ac) return; stopMetro(); _clickBeat = fromBeat || 0; _nextClick = ac.currentTime + 0.06; _sched();   // browser fallback: WebAudio
     }
     function stopMetro() {
-      if (api() && window.pywebview.api.click_off) window.pywebview.api.click_off();
+      if (api() && window.pywebview.api.click_off) window.pywebview.api.click_off(nextTake());
       if (_schedTimer) clearTimeout(_schedTimer); _schedTimer = null;
     }
 
+    // Keep the exact dry bus independent of the editable score. Existing takes
+    // without a performance file, edits and imported scores use the usual render.
+    let original = null, originalEnd = 0;
+    const signature = () => JSON.stringify([bpm, neuralInst, behaviorSrc, liveTone?.checked,
+      neuralOpts(), window.quillTakeSettings?.(), (previous || notes).map(toSeconds)]);
+    const matches = () => original && original.key === signature();
+    const recordedId = () => original?.enabled && matches() ? original.id : null;
+    function savedPerformance() {
+      if (!original) return {};
+      // A re-render must never orphan the last recording.
+      return matches() ? {original_id:original.id, recorded_id:original.id, use_original:original.enabled}
+                       : {original_id:original.id, use_original:false};
+    }
+    function syncOriginal() {
+      const button = document.getElementById('prOriginal');
+      if (!button) return;
+      button.hidden = !original || !!recording || !!finishing;
+      if (button.hidden) return;
+      button.disabled = playing;
+      const active = !!recordedId();
+      button.textContent = active ? 'Original take' : 'Play notes';
+      button.setAttribute('aria-pressed', String(active));
+      button.title = active
+        ? 'Play and export the recorded performance. Click to render the notes instead.'
+        : 'Rendering the editable notes. Click to use the original performance.';
+      button.onclick = () => { original.enabled = !active; original.key = signature(); syncOriginal(); dirty(true); };
+    }
+    // Never race a dragged Studio control against a snapshot taken by Python.
+    // With no writes pending, preserve the synchronous transport path.
+    function afterControls(action) {
+      const pending=window.quillControlPending?.();
+      return pending ? pending.then(action) : action();
+    }
     // ---- Recording ----
+    let finishing = null, arming = null, previous = null, takeId = 0;
+    function abandonTake(id) {
+      if (id !== takeId || !previous) return;
+      notes = previous; previous = null; recording = false; recHeadBeat = -1;
+      stopMetro(); syncRecBtn(); kick();
+      window.quillToast?.('Recording failed. The previous notes were kept.', 'err');
+    }
     function recStart() {
+      if (finishing) return;
       if (!api()) return;
+      const id = ++takeId;
+      previous = notes;
       notes = []; viewStart = 0; viewStartTarget = 0; recHeadBeat = 0;
       const bd = 60 / bpm;
-      const arm = () => { recording = true; recT0 = performance.now(); window.pywebview.api.record_start(); pollRec(); kick(); };
-      if (countinOn) { recording = 'lead'; startMetro(-BPB); kick(); setTimeout(() => { if (recording !== 'lead') return; if (!metroOn) stopMetro(); arm(); }, BPB * bd * 1000); }
+      const arm = () => {
+        recording = true; recT0 = performance.now();
+        try {
+          const start = afterControls(() => api().begin_performance && api().finish_performance
+            ? api().begin_performance() : api().record_start());
+          if (start === false) return abandonTake(id);
+          arming = start?.then ? start.then(ok => {
+            if (ok === false) throw new Error('Record not armed');
+            pollRec(id);
+            return true;
+          }).catch(() => { abandonTake(id); return false; }) : null;
+          if (!arming) pollRec(id);
+          kick();
+        } catch (_) { abandonTake(id); }
+      };
+      if (countinOn) { recording = 'lead'; startMetro(-BPB); kick(); setTimeout(() => { if (id !== takeId || recording !== 'lead') return; if (!metroOn) stopMetro(); arm(); }, BPB * bd * 1000); }
       else { if (metroOn) startMetro(0); arm(); }
     }
-    function pollRec() {
-      if (recording !== true) return;
+    function pollRec(id) {
+      if (id !== takeId || recording !== true) return;
       window.pywebview.api.record_poll().then(res => {
-        if (recording !== true) return;
+        if (id !== takeId || recording !== true) return;
         const bd = 60 / bpm;
         notes = (res.notes || []).map(n => ({ midi: n.midi, start: n.start / bd, len: Math.max(0.1, n.len / bd), vel: n.vel, ...articulationOf(n) }));
-        setTimeout(pollRec, 55);
-      }).catch(() => { if (recording === true) setTimeout(pollRec, 120); });
+        setTimeout(() => pollRec(id), 55);
+      }).catch(() => { if (recording === true) setTimeout(() => pollRec(id), 120); });
     }
     function recStop() {
       const wasLead = (recording === 'lead');
       recording = false; recHeadBeat = -1; stopMetro();
-      if (!api() || wasLead) { draw(); return; }
-      window.pywebview.api.record_stop().then(rec => {
-        const bd = 60 / bpm;
-        notes = (rec || []).map(n => {
-          const start = snap(n.start / bd);
-          const end = snap((n.start + n.len) / bd);
-          return { midi: n.midi, start, len: Math.max(SNAP, end - start), vel: n.vel || 100, ...articulationOf(n) };
+      if (!api() || wasLead) { notes = previous || []; previous = null; draw(); return; }
+      const id = takeId, bd = 60 / bpm, grid = snapRecording?.checked === true;
+      const stopRequest = () => api().begin_performance && api().finish_performance
+        ? api().finish_performance() : api().record_stop();
+      // The bridge dispatches arm and stop on separate threads.
+      const request = arming ? arming.then(ok => ok ? stopRequest() : null) : stopRequest();
+      finishing = request.then(result => {
+        const rec = Array.isArray(result) ? result : result?.notes;
+        if (!Array.isArray(rec)) return abandonTake(id);
+        if (!rec.length && previous?.length) {
+          notes = previous; previous = null; kick();
+          window.quillToast?.('No notes received. Previous take kept.');
+          return;
+        }
+        notes = rec.map(n => {
+          const start = grid ? snap(n.start / bd) : n.start / bd;
+          const end = grid ? snap((n.start + n.len) / bd) : (n.start + n.len) / bd;
+          return { midi: n.midi, start, len: grid ? Math.max(SNAP, end - start) : n.len / bd,
+                   vel: n.vel || 100, ...articulationOf(n) };
         });
-        viewStartTarget = 0; centerOnNotes(); kick(); dirty();
-      });
+        previous = null;
+        original = result.id && !grid ? {id:result.id, key:signature(), enabled:true} : null;
+        if (result.warning) window.quillToast?.(result.warning, 'err');
+        viewStartTarget = 0; centerOnNotes(); kick(); dirty(true);
+      }).catch(() => abandonTake(id)).finally(() => { arming = finishing = null; });
     }
 
     // ---- Playback ----
+    // Play and Stop reach Python on separate threads. The number tells it which came last.
+    let takeNo = 0;
+    const nextTake = () => (takeNo = Math.max(takeNo + 1, Date.now()));
     function play() {
-      stop(); if (!notes.length) return;
+      if (recording) return stopAll();
+      if (finishing) return;
+      stop(); if (!notes.length && !recordedId()) return;
       playing = true; playBeat = 0; viewStart = 0; viewStartTarget = 0;
       const bd = 60 / bpm; t0 = performance.now();
-      if (neuralMode() && api() && window.pywebview.api.play_notes_neural) {  // neural timbre (DDSP)
+      const id = recordedId();
+      if (id && api()?.play_performance) {
+        const stamp = t0;
+        renderWait = true;
+        const failed = msg => {
+          if (!playing || stamp !== t0) return;
+          stop(); window.quillToast?.(msg || 'Original take unavailable. Switch to Play notes.', 'err');
+        };
+        api().play_performance(id, nextTake()).then(r => {
+          if (!playing || stamp !== t0) return;
+          if (!r?.ok) return failed(r?.msg);
+          originalEnd = r.dur / bd;
+          t0 = performance.now(); renderWait = false;
+        }).catch(() => failed());
+        kick(); return;
+      }
+      if (neuralMode() && api() && window.pywebview.api.play_notes_neural) {  // DDSP or a captured Instant tone with a behavior
         // The call returns once the render is done and the audio has been handed to the output. Starting the playhead
         // at the click made it run ahead of the sound by the render time (a few seconds on a timbre's first use).
         renderWait = true; const myT0 = t0;
-        const p = window.pywebview.api.play_notes_neural(
+        const stamp = nextTake(), inst = neuralInst;
+        const p = afterControls(() => {
+          if(!playing || myT0!==t0 || stamp!==takeNo || inst!==neuralInst) return {ok:false,msg:'Playback changed'};
+          return window.pywebview.api.play_notes_neural(
           window.quillPiano.getNotes(), bpm, neuralInst,
-          behaviorSrc || null, trajGain, vibSource, vibRandom);
+          behaviorSrc || null, trajGain, vibSource, vibRandom, null, null, trainedLive()?'keys':performanceMode(), dynamicsMode(), stamp);
+        });
         // A failed render (missing checkpoint, no torch, missing tone file) must not pass for a silent take.
         if (p && p.then) p.then(r => {
           if (!playing || t0 !== myT0) return;                              // stopped or restarted while rendering
           if (r && r.ok === false) { if (window.quillToast) window.quillToast(r.msg || 'Render failed', 'err'); stop(); return; }
           t0 = performance.now(); renderWait = false;
-        }).catch(() => { if (playing && t0 === myT0) { t0 = performance.now(); renderWait = false; } });
+        }).catch(() => {
+          if (playing && t0 === myT0) { window.quillToast?.('Render failed', 'err'); stop(); }
+        });
         else renderWait = false;
       } else if (api() && window.pywebview.api.play_notes) {               // hand the whole thing to sample-accurate engine scheduling, notes and click share a clock
-        window.pywebview.api.play_notes(window.quillPiano.getNotes(), bpm, metroOn, BPB);
+        window.pywebview.api.play_notes(window.quillPiano.getNotes(), bpm, metroOn, BPB, nextTake());
       } else {                                                             // browser fallback: setTimeout triggers each note
         if (metroOn) startMetro(0);
         const seq = notes.slice().sort((a, b) => a.start - b.start);
@@ -347,9 +488,9 @@
       kick();
     }
     function stop() {
-      playing = false; renderWait = false; timers.forEach(clearTimeout); timers = [];
+      playing = false; originalEnd = 0; renderWait = false; timers.forEach(clearTimeout); timers = [];
       stopMetro();
-      if (api() && window.pywebview.api.stop_playback) window.pywebview.api.stop_playback();   // cancel the engine plan + release notes
+      if (api() && window.pywebview.api.stop_playback) window.pywebview.api.stop_playback(nextTake());   // cancel the engine plan + release notes
       else if (api()) notes.forEach(n => window.pywebview.api.note_off(n.midi));
       kick();
     }
@@ -363,16 +504,66 @@
     if (byId('prPlay')) byId('prPlay').onclick = play;
     if (byId('prStop')) byId('prStop').onclick = stopAll;
     if (byId('prClear')) byId('prClear').onclick = () => { stop(); notes = []; viewStartTarget = 0; centerOnNotes(); kick(); dirty(); };
-    // export: MIDI, or an offline WAV render with the current timbre
-    function exportTake(fmt, btn) {
-      if (!api() || !window.pywebview.api.export_take) return;
-      const orig = btn.textContent;
+    // One native save dialog at a time, including the wait for control updates.
+    // A late feedback timer belongs only to the click that created it.
+    let exporting = false;
+    const feedback = new WeakMap();
+    async function exportTake(fmt, btn) {
+      if (exporting || recording || finishing || !api() || !window.pywebview.api.export_take) return;
+      const job = {label: feedback.get(btn)?.label ?? btn.textContent};
+      feedback.set(btn, job);
+      exporting = true;
       btn.textContent = '…';
-      window.pywebview.api.export_take(window.quillPiano.getNotes(), bpm, fmt, neuralMode() ? neuralOpts() : null).then(r => {
-        btn.textContent = (r && r.ok) ? '✓ saved' : ((r && r.msg && r.msg !== 'cancelled') ? '✗' : orig);
-        setTimeout(() => { btn.textContent = orig; }, 1600);
-      }).catch(() => { btn.textContent = orig; });
+      try {
+        const id = recordedId();
+        const options = id ? {recorded_id:id} : neuralMode() ? neuralOpts() : null;
+        const score = window.quillPiano.getNotes(), tempo = bpm, source = neuralInst;
+        const result = await afterControls(() => source !== neuralInst
+          ? {ok:false, msg:'Timbre changed. Export again.'}
+          : window.pywebview.api.export_take(score, tempo, fmt, options));
+        if (result?.msg === 'cancelled') {
+          btn.textContent = job.label;
+          return;
+        }
+        if (!result?.ok) window.quillToast?.(result?.msg || 'Export failed.', 'err');
+        btn.textContent = result?.ok ? 'Saved' : 'Failed';
+        setTimeout(() => {
+          if (feedback.get(btn) === job) btn.textContent = job.label;
+        }, 1600);
+      } catch {
+        btn.textContent = job.label;
+        window.quillToast?.('Export failed. Check the destination and try again.', 'err');
+      } finally {
+        exporting = false;
+      }
     }
+    if (byId('prOpen')) byId('prOpen').onclick = () => window.pywebview.api.choose_midi();
+    if (loadReference) loadReference.onclick = async () => {
+      const source = behaviorSrc;
+      try {
+        const result = await window.pywebview.api.reference_notes(source);
+        if (source !== behaviorSrc || performanceMode() !== 'reference') return;
+        if (!result.ok) return window.quillToast(result.msg, 'err');
+        if (result.notes.some(n => n.midi < PITCH_LO || n.midi > PITCH_HI))
+          return window.quillToast('Reference contains pitches outside A0–C8.', 'err');
+        window.quillApplyMidi({notes: result.notes, input: result.notes.length}, source);
+      } catch (err) { window.quillToast('Unable to load reference notes.', 'err'); }
+    };
+    window.quillApplyMidi = (score, name) => {
+      const incoming = score.notes.filter(n => n.midi >= PITCH_LO && n.midi <= PITCH_HI);
+      if (!incoming.length || recording || finishing) {
+        window.quillToast(recording || finishing ? 'Stop recording before opening MIDI.' : 'No notes in the piano roll range (A0–C8).', 'err');
+        return;
+      }
+      if (notes.length && !window.confirm('Replace the notes in the piano roll with ' + name + '?')) return;
+      window.quillPiano.setNotes(incoming);
+      dirty();
+      const summary = [name + ' · ' + incoming.length + '/' + score.input + ' notes'];
+      if (score.input > score.notes.length) summary.push('Single melody only. Extra voices omitted.');
+      if (score.trimmed) summary.push(score.trimmed + ' overlaps trimmed');
+      if (incoming.length < score.notes.length) summary.push('out-of-range notes omitted');
+      window.quillToast(summary.concat(score.warnings || []).join(' · '));
+    };
     if (byId('prMidi')) byId('prMidi').onclick = () => exportTake('midi', byId('prMidi'));
     if (byId('prWav')) byId('prWav').onclick = () => exportTake(neuralMode() ? 'wav_neural:' + neuralInst : 'wav', byId('prWav'));
     // called after the backend saves a timbre or finishes a bake
@@ -383,17 +574,7 @@
           if (neuralInst && neuralInst !== '' && instruments.indexOf(neuralInst) < 0) { neuralInst = ''; }
         }).catch(() => {});
     };
-    // ---- Behaviour sources ----
-    let _behaviorList = [];
-    function loadBehaviorList() {
-      if (!api() || !window.pywebview.api.list_behavior_sources) return;
-      window.pywebview.api.list_behavior_sources().then(list => {
-        _behaviorList = list || [];
-        // the main page's BEHAVIOR panel refreshes along with it
-        if (window.quillBehaviorsChanged) { try { window.quillBehaviorsChanged(); } catch (e) {} }
-      }).catch(() => {});
-    }
-    // ---- Import a custom behaviour library ----
+    // The workspace reads the library on startup and after a successful import.
     if (byId('prImport')) {
       byId('prImport').onclick = () => {
         if (!api() || !window.pywebview.api.import_style_wav) return;
@@ -401,11 +582,15 @@
         btn.textContent = '…';
         window.pywebview.api.import_style_wav().then(r => {
           if (r && r.ok) {
-            btn.textContent = '✓ ' + r.name;
-            loadBehaviorList();
+            btn.textContent = 'Added ' + r.name;
             behaviorSrc = r.name;
+            if (window.quillPickBehavior) window.quillPickBehavior(r.name);
+            window.quillBehaviorsChanged?.();
+            if (window.quillToast) window.quillToast(r.name + ' · ' + r.n_notes + ' notes');
+            dirty();
           } else {
-            btn.textContent = (r && r.msg && r.msg !== 'cancelled') ? '✗' : orig;
+            btn.textContent = (r && r.msg && r.msg !== 'cancelled') ? 'Failed' : orig;
+            if (r && r.msg && r.msg !== 'cancelled' && window.quillToast) window.quillToast(r.msg, 'err');
           }
           setTimeout(() => { btn.textContent = orig; }, 2000);
         }).catch(() => { btn.textContent = orig; });
@@ -413,18 +598,49 @@
     }
 
     window.quillPiano = {
+      syncOriginal,
+      usingOriginal: () => !!recordedId(),
+      route: () => recordedId() ? 'Original take' : trainedLive() ? 'Live keys' :
+        neuralMode() ? performanceMode() : 'Written gestures',
+      useBehavior: () => {
+        if (!behaviorSrc || !liveTone || !performanceMenu || recording || finishing || playing) return;
+        liveTone.checked = false;
+        performanceMenu.value = 'classic';
+        if (original) original.enabled = false;
+        syncPerformance();
+        window.quillRouteChanged?.(false);
+        dirty(true);
+      },
+      restorePerformance: async st => {
+        const token = st?.original_id || st?.recorded_id;
+        if (!token || !api()?.performance_exists) return;
+        if (await api().performance_exists(token)) {
+          original = {id:token, enabled:st.use_original === true, key:signature()};
+          syncOriginal();
+        } else window.quillToast?.('Original recording missing. Restored the editable notes.', 'err');
+      },
+      transportState: () => ({playing, recording, finishing: !!finishing, renderWait, seconds: (recording ? recHeadBeat : playBeat) * 60 / bpm, loopOn}),
       getNotes: () => notes.map(toSeconds),
       setBPM: b => { bpm = +b || 120; draw(); },
       // convert notes in seconds to beats; used for session restore and loading example phrases
       setNotes: (list) => {
-        stop(); const bd = 60 / bpm;
+        stop(); if (original) original.enabled = false; const bd = 60 / bpm;
         notes = (list || []).filter(n => n && isFinite(+n.midi) && +n.midi >= PITCH_LO && +n.midi <= PITCH_HI && isFinite(+n.start) && +n.len > 0)
           .map(n => ({ midi: Math.round(+n.midi), start: Math.max(0, +n.start / bd), len: +n.len / bd, vel: clamp(Math.round(+n.vel || 100), 1, 127), ...articulationOf(n) }));
         viewStartTarget = 0; centerOnNotes(); kick();
       },
       // draw now at the target view, without waiting for animation frames (the page calls this while the window is covered)
       redraw: () => { if (!playing && recording !== true) { viewStart = viewStartTarget; viewLo = viewLoTarget; } draw(); },
-      getState: () => ({ bpm, notes: window.quillPiano.getNotes(), neural: neuralInst, behavior: behaviorSrc, traj_gain: trajGain, vib_source: vibSource, vib_random: vibRandom }),
+      syncPerformance,
+      resetPerformance: () => {
+        if (performanceMenu) performanceMenu.value = 'classic';
+        if (dynamicsMenu) dynamicsMenu.value = 'blend';
+        syncPerformance();
+      },
+      getState: () => ({ bpm, notes: (previous || notes).map(toSeconds),
+        ...savedPerformance(), snap_recording: snapRecording?.checked === true, live_timbre: !!liveTone?.checked, neural: neuralInst, behavior: behaviorSrc,
+        traj_gain: trajGain, vib_source: vibSource, vib_random: vibRandom,
+        performance: performanceMode(), dynamics: dynamicsMode() }),
       // session restore. Order: BPM first, then notes (beats depend on BPM), options last
       applyState: (st) => {
         if (!st) return;
@@ -432,24 +648,30 @@
         if (Array.isArray(st.notes)) window.quillPiano.setNotes(st.notes);
         if (typeof st.neural === 'string') { neuralInst = (st.neural && instruments.indexOf(st.neural) >= 0) ? st.neural : (st.neural || ''); }
         if (typeof st.behavior === 'string') { behaviorSrc = st.behavior; }
+        if (snapRecording) snapRecording.checked = st.snap_recording === true;
+        if (liveTone && typeof st.live_timbre === 'boolean') liveTone.checked = st.live_timbre;
+        if (performanceMenu) performanceMenu.value = st.performance || 'classic';
+        if (dynamicsMenu) dynamicsMenu.value = st.dynamics || 'blend';
+        syncPerformance();
         if (st.traj_gain != null) window.quillPiano.setTrajGain(st.traj_gain);
         if (st.vib_source) { vibSource = st.vib_source === 'model' ? 'model' : 'retrieval'; }
         if (st.vib_random != null) { vibRandom = clamp(+st.vib_random, 0, 1); }
         draw();
       },
       clear: () => { stop(); notes = []; viewStartTarget = 0; centerOnNotes(); kick(); },
+      finishRecording: () => { if (recording) stopAll(); return finishing; },
       record: toggleRec, play: play, stop: stopAll, isRecording: () => recording,
+      isExporting: () => exporting,
       setMetro: v => { metroOn = !!v; if (!metroOn && !recording && !playing) stopMetro(); },
       setLoop: v => { loopOn = !!v; },
       setCountin: v => { countinOn = !!v; },
       setTimeSig: n => { BPB = Math.max(2, Math.min(12, +n || 4)); draw(); },
       setNeural: v => { neuralInst = (v === true ? 'violin' : v || ''); },
-      setBehavior: v => { behaviorSrc = v || ''; },
+      setBehavior: v => { behaviorSrc = v || ''; syncPerformance(); },
       setTrajGain: v => { trajGain = Math.max(0.3, Math.min(2.0, +v || 1.0)); }
     };
 
-    // re-fetch the lists when the api is injected after the page
-    window.addEventListener('pywebviewready', () => { if (window.quillRefreshInstruments) window.quillRefreshInstruments(); loadBehaviorList(); });
+    window.addEventListener('pywebviewready', () => window.quillRefreshInstruments?.());
     window.addEventListener('resize', fit);
     if (window.ResizeObserver) new ResizeObserver(fit).observe(cv);
     fit();

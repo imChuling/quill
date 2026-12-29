@@ -1,107 +1,85 @@
-# Quill Behavior Library Format (v1.0)
+# Library formats
 
-A behavior library is an `.npz` file that records how each note in a set of recordings was played. Each note is stored as four 48-frame trajectories (pitch, energy, brightness, noise), a 6-dimensional context vector used to find it again, and an optional articulation label. A renderer looks up a similar note for each note of a new score and uses its trajectories as control signals.
+## Note gestures
 
-## File structure
+[Capture](../desktop/capture_pairs.py) and the [research extractor](../tools/extract_style.py) store one row per note in an `.npz` file. Durations and gaps use seconds.
 
-| Key | Shape | Dtype | Description |
-|---|---|---|---|
-| `trajectories` | `(N, 4, 48)` | float32 | Performance trajectories, time-normalized to 48 frames per note |
-| `features` | `(N, 6)` or `(N, 7)` | float32 | Context vectors for nearest-neighbor retrieval |
-| `confidence` | `(N, 4)` | float32 | Per-dimension confidence from 0 to 1, from extraction quality |
-| `meta` | scalar | str (JSON) | Per-note metadata as JSON array |
-| `traj_keys` | `(4,)` | str | Trajectory dimension names: `['pitch', 'energy', 'brightness', 'noise']` |
-| `format_version` | scalar | str | `"1.0"` |
-| `fps` | scalar | int32 | Frame rate: `250` (frames correspond to 4 ms each at playback) |
-| `source` | scalar | str | Dataset or recording source description |
-| `license` | scalar | str | License terms |
-| `traj_units` | `(4,)` | str | Units per trajectory dimension |
-
-## Trajectory dimensions
-
-| Dim | Key | Unit | Description |
-|---|---|---|---|
-| 0 | `pitch` | cents from median | Micro-pitch deviation (vibrato, drift, scoop) |
-| 1 | `energy` | log-RMS minus note median | Loudness envelope shape (attack, decay, sustain). Natural log, so 1 unit is about 8.7 dB. Files store the unit name `z_score` for historical reasons; the values are not standardized |
-| 2 | `brightness` | log2 residual | Spectral centroid deviation from expected |
-| 3 | `noise` | log10 residual | Spectral flatness deviation from expected |
-
-All trajectories are time-normalized to 48 frames regardless of note duration. At playback, they are linearly interpolated to the actual note length at 250 fps.
-
-## Context features (6-D or 7-D)
-
-| Idx | Name | Description |
+| Field | Shape | Contents |
 |---|---|---|
-| 0 | `midi` | MIDI pitch (fractional, from pYIN) |
-| 1 | `dur` | Duration in seconds |
-| 2 | `prev_gap` | Gap before this note (seconds; 1.0 if first note) |
-| 3 | `next_gap` | Gap after this note (seconds; 1.0 if last note) |
-| 4 | `is_first` | 1.0 if first note in phrase, else 0.0 |
-| 5 | `is_last` | 1.0 if last note in phrase, else 0.0 |
-| 6 | `art` | Articulation label (optional; 0=plain, 1=vibrato, 2=slide) |
+| `trajectories` | `(N, 4, 48)` | Four curves per note, sampled at 48 positions from onset to release |
+| `features` | `(N, 6)` or `(N, 7)` | MIDI pitch, duration, preceding and following gaps, phrase-start and phrase-end flags, optional articulation |
+| `confidence` | `(N, 4)` | Extraction confidence per channel |
+| `traj_keys` | `(4,)` | Channel names in storage order |
+| `meta` | scalar | JSON array of per-note records, including source and note index |
 
-Retrieval uses Euclidean distance on the feature vector. When `art` is present (7-D), it conditions retrieval to the same-label pool.
+The four channels are pitch in cents, ln RMS, log₂ spectral centroid and log₁₀ spectral flatness. Each is relative to the note median. The legacy energy label `z_score` means median-centered ln RMS.
 
-## Articulation labels
+<details>
+<summary>Articulation labels and optional fields</summary>
 
-Labels are assigned by rules on each note's 48-point pitch curve (cents), checked in this order:
+The [research labeler](../tools/extract_style.py) applies the first matching rule. Net change compares the first and last four pitch points.
 
 | Condition | Label |
 |---|---|
-| pitch confidence below 0.5, or pitch range under 30 cents | plain (0) |
-| net change from the first to the last 4 points above 60 cents and above 60% of the range | slide (2) |
-| four or more changes of direction | vibrato (1) |
-| range of 80 cents or more | slide (2) |
-| otherwise | plain (0) |
+| Confidence below 0.5 or range below 30 cents | Plain (0) |
+| Net change exceeds both 60 cents and 60% of the range | Slide (2) |
+| At least four changes in pitch direction | Vibrato (1) |
+| Range of at least 80 cents | Slide (2) |
+| Otherwise | Plain (0) |
 
-The same rules are used for every library (`tools/extract_style.py`, `tools/extract_trajectories_urmp.py`). They are not human-verified. The 30-cent range threshold suits bowed vibrato; mild vibrato can be labeled plain.
+The original GuitarSet library omitted the 80-cent fallback. Desktop capture can revise the vibrato label. Legato describes the join between notes and has no separate label in this table.
 
-## Per-note metadata (JSON)
+Recent captures may store timing and level across notes in `reference_hz`, `reference_hop`, `reference_db`, `reference_level_start` and `reference_level_hop`.
 
-Each entry in the `meta` JSON array contains:
+Research files may include `format_version`, `fps`, `source`, `license` and `traj_units`.
 
-| Field | Type | Description |
-|---|---|---|
-| `track`, `track_id` or `src` | str | Source recording identifier (the key name differs between libraries) |
-| `note_idx` | int | Note index within the track |
-| `midi` | float | Detected MIDI pitch |
-| `dur` | float | Duration in seconds |
-| `art` | int | Articulation label (0/1/2); may be absent |
+</details>
 
-## Loading example
+<details>
+<summary>Extract and inspect a note</summary>
+
+```bash
+python tools/extract_style.py solo.wav -o phrase.npz
+```
 
 ```python
 import numpy as np
 
-lib = np.load("my_library.npz", allow_pickle=True)  # a library you have built
-assert str(lib["format_version"]) == "1.0"
-
-trajs = lib["trajectories"]   # (N, 4, 48)
-feats = lib["features"]       # (N, 7)
-fps = int(lib["fps"])          # 250
-
-# Get the pitch trajectory of note 5
-pitch_cents = trajs[5, 0, :]  # 48 frames, cents from median
-
-# Stretch to actual note duration
-import json
-meta = json.loads(str(lib["meta"]))
-dur = meta[5]["dur"]
-n_frames = int(dur * fps)
-pitch_stretched = np.interp(
-    np.linspace(0, 1, n_frames),
-    np.linspace(0, 1, 48),
-    pitch_cents,
-)
+with np.load("phrase.npz", allow_pickle=False) as library:
+    curves = library["trajectories"]
+    seconds = float(library["features"][0, 1])
+    print(curves.shape, seconds)
+    pitch_cents = curves[0, 0]
 ```
 
-## Distribution of the bundled libraries
+</details>
 
-None of the libraries used in the paper is published. `checkpoints/MODEL_CARDS.md` gives
-the reason for each. To build your own, use `tools/extract_style.py` on your recordings,
-`tools/extract_guitarset_trajectories.py` for GuitarSet, or
-`tools/extract_trajectories_urmp.py` for a registered URMP download.
+The [standalone player](../tools/behavior_player.py) can audition a library with a sine oscillator.
 
-## Playback
+## Articulations
 
-See `tools/behavior_player.py` for a minimal player that takes a score (MIDI pitch, duration, articulation) and a library, retrieves matching trajectories by nearest-neighbor lookup, and outputs 250 fps control signals: f0 in Hz and a standardized log-loudness curve.
+[Version 2](../analysis/tplib.py) of `.tplib` stores metadata and keys in `manifest.json` and float32 arrays in `arrays.npz`. Pluck grains contain source audio. Check the recording terms before sharing.
+
+| Entry | Contents |
+|---|---|
+| `pluck` | A 2,646-sample attack and its level bucket |
+| `slide` | Interval in semitones, duration in seconds and eight relative pitch points |
+| `legato` | Amplitude and spectral tilt around the join, 25 points each |
+| `strum` | Direction and onset offsets in milliseconds from the first string |
+| `sustain` | Optional snapshot of harmonics, noise, attack and reference pitch |
+
+Each optional `traj` channel holds 48 points, a confidence score and its source. The loader sets `traj` to `None` when absent.
+
+<details>
+<summary>Read a slide</summary>
+
+```python
+from analysis.tplib import load_tplib
+
+library = load_tplib("guitar.tplib")
+print(library["meta"].get("format_version"))
+for slide in library["slide"]:
+    print(slide["interval_st"], slide["dur_s"], slide["curve_ctrl"])
+```
+
+</details>

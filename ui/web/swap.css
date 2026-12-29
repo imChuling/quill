@@ -1,0 +1,34 @@
+/* Advanced: every research control, in one drawer on the right. */
+#swapPanel { position: fixed; z-index: 40; top: calc(62px * var(--k, 1)); right: 0; bottom: calc(34px * var(--k, 1)); width: min(440px, 60vw); padding: 20px 24px; overflow: auto; background: var(--ink-2); border-left: 1px solid var(--line); }
+#swapPanel header { display: flex; align-items: center; justify-content: space-between; }
+#swapPanel header strong { font: 500 22px/1 var(--sc); letter-spacing: .14em; color: var(--head); }
+#swapPanel h2 { font: 600 15px/1.2 var(--sc); letter-spacing: .14em; color: var(--head); margin: 22px 0 10px; }
+#swapPanel .sources { display: grid; gap: 6px; }
+#swapPanel .sources label { min-width: 0; display: grid; grid-template-columns: 12px minmax(0, 1fr); align-items: center; gap: 7px; }
+#swapPanel select { height: 32px; width: 100%; min-width: 0; padding: 0 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--ink-3); cursor: pointer; }
+#swapPanel .matrix:not([hidden]) { display: grid; gap: 6px; align-items: center; margin-top: 12px; }
+#swapPanel .matrix span { overflow-wrap: anywhere; font: 11px/1.4 var(--mono); color: var(--tone); }
+#swapPanel .matrix span:nth-child(-n+3) { color: var(--hand); text-align: center; }
+#swapPanel .matrix button, #swapPanel #restartTake { min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 5px; background: var(--ink-3); cursor: pointer; font: 500 11.5px/1 var(--mono); }
+#swapPanel .matrix button { min-height: 44px; }
+#swapPanel .matrix button:hover, #swapPanel #restartTake:hover { background: var(--hover); }
+#swapPanel .matrix button[aria-pressed=true] { background: var(--brass); border-color: #6f5a2e; color: #1b1408; }
+#swapPanel p, #swapPanel #modelHint, #swapPanel #phraseHint, #swapPanel #techniqueHint, #swapPanel footer, #swapPanel small { color: var(--muted); font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
+#swapPanel p { margin: 10px 0 0; }
+#swapPanel #modelHint { margin-top: 8px; }
+#swapPanel .modelOption, #swapPanel .phrase label { display: flex; align-items: center; gap: 9px; padding: 5px 0; cursor: pointer; }
+#swapPanel .modelOption:has(select), #swapPanel .phrase label:has(select) { gap: 12px; white-space: nowrap; }
+#swapPanel details { margin-top: 14px; border-block: 1px solid var(--line); }
+#swapPanel summary { padding: 11px 0; font: 600 15px/1.2 var(--sc); letter-spacing: .14em; color: var(--head); cursor: pointer; }
+#swapPanel details[open] { padding-bottom: 10px; }
+#swapPanel .phrase { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center; }
+#swapPanel #phraseHint { grid-column: 1 / -1; margin-top: 6px; }
+#swapPanel footer { margin-top: 16px; }
+#swapPanel .capture { margin-top: 14px; }
+#swapPanel :disabled { opacity: .45; cursor: default; }
+#swapPanel label:has(:disabled) { opacity: .55; cursor: default; }
+#phraseOptions { padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+#phraseOptions .opts { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 8px; }
+#phraseOptions .opts label { display: flex; align-items: center; gap: 9px; }
+#phraseOptions .opts select { width: 118px; }
+#phraseOptions > small { display: block; margin-top: 8px; }

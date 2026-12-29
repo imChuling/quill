@@ -2,10 +2,10 @@ cff-version: 1.2.0
 message: "If you use Quill, please cite the following paper."
 title: "Quill: Learning Timbre and Performance Behavior as Separate, Swappable Assets"
 type: software
+version: 1.1.5
 authors:
   - family-names: Li
     given-names: Chuling
-    email: scycl14@nottingham.ac.uk
     affiliation: University of Nottingham
 preferred-citation:
   type: conference-paper

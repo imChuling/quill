@@ -617,10 +617,13 @@ class NeuralTake:
                 p = USER_STYLES_DIR / f"{name}.npz"
             if not p.exists():
                 return None
-            d = np.load(str(p))
-            self._custom_nns[name] = ConditionedNN(
-                d["features"], d["trajectories"], meta=_load_meta(d)
-            )
+            from neural.expression import Reference
+
+            with np.load(str(p)) as d:
+                meta = _load_meta(d)
+                model = ConditionedNN(d["features"], d["trajectories"], meta=meta)
+                model.reference = Reference.load(d, meta)
+            self._custom_nns[name] = model
             if self.ui_timbres:  # desktop app: a user library decides for unmarked notes like the built-in ones
                 self._custom_nns[name].enable_auto_vibrato()
         return self._custom_nns[name]
@@ -688,19 +691,27 @@ class NeuralTake:
             sources.append({"name": f.stem, "builtin": False, "notes": n})
         return sources
 
-    def import_style(self, npz_path):
+    def import_style(self, npz_path, *, unique=False):
         """Copy a style.npz (from tools/extract_style.py) into user_styles and return its name."""
         p = Path(npz_path)
         if not p.exists():
             raise FileNotFoundError(npz_path)
         USER_STYLES_DIR.mkdir(parents=True, exist_ok=True)
         dst = USER_STYLES_DIR / p.name
-        if dst != p:
+        with self._style_lock:
             import shutil
 
-            shutil.copy2(str(p), str(dst))
-        name = dst.stem
-        with self._style_lock:
+            if unique:
+                reserved = set(INSTRUMENTS) | set(BEHAVIOR_ONLY) | set(DISTILLED_BEHAVIORS)
+                index = 1
+                while dst.exists() or dst.stem in reserved:
+                    index += 1
+                    dst = USER_STYLES_DIR / f"{p.stem}-{index}.npz"
+                with p.open("rb") as source, dst.open("xb") as out:
+                    shutil.copyfileobj(source, out)
+            elif dst != p:
+                shutil.copy2(str(p), str(dst))
+            name = dst.stem
             self._custom_nns.pop(name, None)
         return name
 
@@ -719,18 +730,27 @@ class NeuralTake:
 
     # ---- piano-roll notes -> list of phrases ----
     @staticmethod
-    def _phrases(notes):
+    def _phrases(notes, *, expressive=False, reference=None):
         seq = sorted(notes, key=lambda x: float(x["start"]))
         phrases, cur = [], []
-        for nt in seq:
+        for index, nt in enumerate(seq):
             t0, ln = float(nt["start"]), float(nt["len"])
             if cur:
                 prev_end = cur[-1]["t0"] + cur[-1]["dur"]
-                if t0 - prev_end > PHRASE_GAP:
+                gap = t0 - prev_end
+                if reference is not None:
+                    # A measured pause is part of the continuous performance. Only
+                    # split when the score introduces a longer, independent rest.
+                    prior = reference.notes[index - 1]
+                    source_gap = reference.notes[index]["t_on"] - prior["t_on"] - prior["dur"]
+                    gap = max(0.0, gap - max(source_gap, 0.0))
+                if gap > PHRASE_GAP:
                     phrases.append(cur)
                     cur = []
                 else:
                     cur[-1]["dur"] = max(0.05, t0 - cur[-1]["t0"])  # monophonic: truncate at the next note's start
+                    if expressive:
+                        cur[-1]["dur"] = t0 - cur[-1]["t0"]
             cur.append(
                 {
                     "t0": t0,
@@ -742,6 +762,8 @@ class NeuralTake:
                     "straight": str(nt.get("art", "")) == "straight",  # plain, and not left to the library (desktop app)
                 }
             )
+            if expressive:
+                cur[-1].update(index=index, length=ln, dur=ln)
         if cur:
             phrases.append(cur)
         return phrases
@@ -791,15 +813,29 @@ class NeuralTake:
         legato_dip=None,
         release_s=0.0,
         noise_lowcut=0.0,
+        hires=False,
+        hires_extra_db=-6.0,
+        hires_match=True,
+        performance="classic",
+        dynamics="blend",
+        motion_weights=None,
     ):
         """[{midi,start,len,vel,art}] -> (float32 audio, sr). Empty input returns 0.1 s of silence.
 
         target_lufs: level the result to this integrated loudness with the peak capped at 0.9 (neural/loudness.py).
         None (default) normalizes the peak to 0.9.
+        performance: classic keeps the original renderer. phrase uses a sequence search;
+            reference aligns a newly captured continuous performance to equal-count notes.
+        dynamics: midi, source or blend controls the origin of relative accents.
         legato_dip: loudness notch (z units) at a note change into a note marked legato (art "legato" or legato=True).
                     None (default) leaves every note change on the rule, which dips all of them alike (about 1.3 z).
                     0.5 gives a 3 to 4 dB dip on the built-in decoders, the 10th percentile of the dips measured in
                     the URMP violin library. Needs grid_lock; without it the value is ignored.
+        hires: DDSP timbres only. False (default) is the paper behavior at 16 kHz. True resynthesizes each phrase at
+                    48 kHz from the decoder's outputs and extends harmonics and noise above 8 kHz (neural/hires.py).
+        hires_extra_db: roll-off in dB per octave added above 8 kHz to the fitted slope (0 = slope only).
+        hires_match: with hires, apply the measured high-band EQ toward the instrument's real recordings when
+                    neural/hires_eq.json has an entry for it (tools/measure_hf_envelope.py).
         noise_lowcut: DDSP timbres only. 0 (default) is the paper behavior. A ratio r > 0 removes the model's noise below
                     r times the played pitch (see UI_NOISE_LOWCUT).
         release_s: DDSP timbres only. Hold the last control frame for this long after each phrase and fade it out by
@@ -844,44 +880,78 @@ class NeuralTake:
         l0 = hasattr(instrument, "render_control")
         v_timbre = None if l0 else self.voice(instrument)
         sr = int(instrument.sr) if l0 else self.sr
+        native = None if l0 else getattr(v_timbre.model, "harm", None)
+        if native is not None and int(native.sr) != self.sr:
+            # a model trained at its own rate (tools/train_ddsp_variant.py --sr): render at that rate, no extension
+            sr, hires = int(native.sr), False
+        hires = bool(hires) and not l0
+        if hires:
+            from neural.hires import SR_HI
+
+            sr = SR_HI
+        hop_out = HOP * sr // self.sr
 
         behav_nn, behav_envelope = self.resolve_behavior(
             behavior, timbre_voice=v_timbre, instrument_name=None if l0 else instrument
         )
 
-        if timing and timing > 0:
+        if performance not in ("classic", "phrase", "reference") or dynamics not in ("midi", "source", "blend"):
+            raise ValueError("Unknown performance or dynamics mode")
+        expressive = performance != "classic"
+        reference = performance == "reference"
+        if motion_weights is not None and (not expressive or l0 or hires):
+            raise ValueError("Motion weights require Phrase or Reference with a native DDSP timbre.")
+        if expressive:
+            from neural.expression import SelectedRows, get_reference, reference_controls, select_rows, shape_controls
+
+            grid_lock = True
+            if reference:
+                ref = get_reference(behav_nn)
+                if len(notes) != len(ref.notes):
+                    raise ValueError(f"Reference needs {len(ref.notes)} notes, got {len(notes)}. Use Load notes.")
+        elif timing and timing > 0:
             notes = apply_timing(notes, behav_nn, strength=float(timing))
 
         vib_pred = None
         inst_idx = VIBRATO_INST_IDX.get(instrument, 0)
-        if vibrato_source == "model":
+        if not reference and vibrato_source == "model":
             vib_pred = self._get_vibrato_predictor()
 
         rendered = []
-        for ph in self._phrases(notes):
+        for ph in self._phrases(notes, expressive=expressive, reference=ref if reference else None):
+            if expressive and any(p["dur"] < 0.016 for p in ph):
+                raise ValueError("Phrase and Reference need notes at least 16 ms long.")
+            rows = select_rows(behav_nn, ph) if performance == "phrase" else None
             score = [{"midi": p["midi"], "dur": p["dur"], "art": p["art"], "straight": p.get("straight", False)} for p in ph]
             conn = None
-            if legato_dip is not None and grid_lock and any(p.get("legato") for p in ph[1:]):
+            if not expressive and legato_dip is not None and grid_lock and any(p.get("legato") for p in ph[1:]):
                 conn = [float(legato_dip) if p.get("legato") else float("nan") for p in ph[1:]]
-            ctl = control_from_behavior(
-                score,
-                behav_nn,
-                pitch_glide=False,
-                envelope=behav_envelope,
-                traj_gain=traj_gain,
-                vibrato_source=vibrato_source,
-                vibrato_predictor=vib_pred,
-                instrument_idx=inst_idx,
-                randomness=randomness,
-                concat_lambda=float(continuity),
-                contiguity=float(contiguity),
-                extra_dims=l0,
-                grid_lock=bool(grid_lock),
-                preserve_vibrato_rate=bool(preserve_vibrato_rate),
-                connection=conn,
-                attack_s=UI_BEHAVIOR_ATTACK_S.get(beh_name) if self.ui_timbres else None,
-                sustain_anchor=self.ui_timbres,  # desktop app: the held part of every note is in tune
-            )
+            if reference:
+                ctl = reference_controls(ref, ph, traj_gain)
+            else:
+                ctl = control_from_behavior(
+                    score,
+                    SelectedRows(behav_nn, rows) if expressive else behav_nn,
+                    pitch_glide=False,
+                    envelope=behav_envelope,
+                    traj_gain=traj_gain,
+                    vibrato_source=vibrato_source,
+                    vibrato_predictor=vib_pred,
+                    instrument_idx=inst_idx,
+                    randomness=randomness,
+                    concat_lambda=float(continuity),
+                    contiguity=float(contiguity),
+                    extra_dims=l0 or expressive,
+                    inner_rule=not expressive,
+                    energy_gain=1.0 if expressive else 0.5,
+                    grid_lock=bool(grid_lock),
+                    preserve_vibrato_rate=bool(preserve_vibrato_rate),
+                    connection=conn,
+                    attack_s=UI_BEHAVIOR_ATTACK_S.get(beh_name) if self.ui_timbres else None,
+                    sustain_anchor=self.ui_timbres,  # desktop app: the held part of every note is in tune
+                )
+            if expressive:
+                ctl, gain_db = shape_controls(ctl, ph, behav_nn, rows, dynamics, reference)
             f0, loud = ctl[0], ctl[1]
             rel = 0 if l0 else int(round(float(release_s) * self.sr / HOP))
             if rel > 0:
@@ -906,22 +976,35 @@ class NeuralTake:
                     motion=float(motion),
                 )
             else:
+                kw = dict(
+                    noise_gain=noise_gain,
+                    noise_gate_db=noise_gate_db,
+                    noise_lowcut=float(noise_lowcut) or None,
+                    harm_max=ui_harm_max(instrument, self.sr) if self.ui_timbres else None,
+                )
+                if motion_weights is not None:
+                    from neural.expression import motion_features
+
+                    bright, noise = [torch.Tensor(np.pad(x, (0, rel)))[None, :, None] for x in ctl[2:]]
+                    features = motion_features(loud, bright, noise)
+                    kw["input_delta"] = (features @ motion_weights.T).to(self.device)
                 with torch.no_grad():
-                    y = (
-                        v_timbre.model(
-                            f0.to(self.device),
-                            loud.to(self.device),
-                            noise_gain=noise_gain,
-                            noise_gate_db=noise_gate_db,
-                            noise_lowcut=float(noise_lowcut) or None,
-                            harm_max=ui_harm_max(instrument, self.sr) if self.ui_timbres else None,
+                    if hires:
+                        from neural.hires import synth_hires
+
+                        yt = synth_hires(
+                            v_timbre.model, f0.to(self.device), loud.to(self.device), extra_db=hires_extra_db, **kw
                         )
-                        .cpu()
-                        .numpy()[0]
-                    )
-            y = y.astype(np.float64) * min(1.0, np.mean([p["vel"] for p in ph]) / 110.0)
+                    else:
+                        yt = v_timbre.model(f0.to(self.device), loud.to(self.device), **kw)
+                    y = yt.cpu().numpy()[0]
+            if expressive:
+                envelope = np.interp(np.arange(len(y)) / sr, np.arange(len(gain_db)) * HOP / self.sr, gain_db)
+                y = y.astype(np.float64) * 10 ** (envelope / 20)
+            else:
+                y = y.astype(np.float64) * min(1.0, np.mean([p["vel"] for p in ph]) / 110.0)
             if rel > 0:
-                _fade_release(y, rel, HOP)
+                _fade_release(y, rel, hop_out)
             fade = max(1, int(EDGE_FADE_S * sr))
             y[:fade] *= np.linspace(0, 1, fade)
             y[-fade:] *= np.linspace(1, 0, fade)
@@ -933,6 +1016,10 @@ class NeuralTake:
             i0 = int(round(t0 * sr))
             out[i0 : i0 + len(y)] += y
 
+        if hires and hires_match and isinstance(instrument, str):
+            from neural.hires import hf_match
+
+            out = hf_match(out, sr, instrument)
         fx = postfx or {}
         out = apply_tilt(out, sr, fx.get("brightness", 0.5))
         out = apply_reverb(out, sr, fx.get("reverb", 0.0))

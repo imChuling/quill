@@ -213,7 +213,7 @@ def _cc_energy_per_note(ins, notes_events, cc_number):
 # ---- Main entry point ----
 
 
-def import_midi(path, ks_map=None, bend_range_st=None):
+def import_midi(path, ks_map=None, bend_range_st=None, *, include_velocity=False):
     """Parse a MIDI file of any dialect -> (score, ImportReport).
 
     score can be fed straight to neural.perform.control_from_behavior (extra keys are ignored by the engine).
@@ -244,7 +244,8 @@ def import_midi(path, ks_map=None, bend_range_st=None):
     melodic = _melodic_instruments(pm)
     report.n_notes_in = sum(len(ins.notes) for ins in melodic)
 
-    events = []  # (onset, dur, midi, art, cc_energy_or_None)
+    # Keep velocity attached through chord selection and overlap trimming.
+    events = []  # (onset, dur, midi, art, (velocity, cc_energy_or_None))
 
     if dialect == "keyswitch":
         ins = melodic[0]
@@ -264,7 +265,7 @@ def import_midi(path, ks_map=None, bend_range_st=None):
                 continue
             k = int(np.searchsorted(sw_t, n.start, side="right")) - 1
             art = sw_art[k] if k >= 0 else 0  # latching: default plain before the first KS
-            events.append((n.start, n.end - n.start, n.pitch, art, None))
+            events.append((n.start, n.end - n.start, n.pitch, art, (n.velocity, None)))
 
     elif dialect in ("multichannel", "mono_lead"):
         report.n_channels_merged = len(melodic) if dialect == "multichannel" else 0
@@ -275,12 +276,12 @@ def import_midi(path, ks_map=None, bend_range_st=None):
                     report.n_bend_slide += 1
                 elif art == 1:
                     report.n_bend_vibrato += 1
-                events.append((n.start, n.end - n.start, n.pitch, art, None))
+                events.append((n.start, n.end - n.start, n.pitch, art, (n.velocity, None)))
 
     else:  # piano / breath
         ins = melodic[0]
         for n in ins.notes:
-            events.append((n.start, n.end - n.start, n.pitch, 0, None))
+            events.append((n.start, n.end - n.start, n.pitch, 0, (n.velocity, None)))
 
     # per-note CC energy hints: for single-instrument dialects take the densest continuous CC curve,
     # wind-style prefers CC2 (breath), sound-module style prefers CC11 (expression)/CC1 (mod).
@@ -292,18 +293,20 @@ def import_midi(path, ks_map=None, bend_range_st=None):
                 cc_vals = _cc_energy_per_note(ins, raw, cc_num)
                 if cc_vals:
                     report.cc_energy_source = name
-                    events = [(o, d, m, a, cc_vals[i]) for i, (o, d, m, a, _) in enumerate(events)]
+                    events = [(o, d, m, a, (v, cc)) for (o, d, m, a, (v, _)), cc in zip(events, cc_vals)]
                 break
 
     events = _monophonize(events, report)
     score = []
-    for onset, dur, midi, art, cc in events:
+    for onset, dur, midi, art, (velocity, cc) in events:
         note = {
             "midi": int(midi),
             "dur": round(float(dur), 4),
             "art": int(art),
             "onset": round(float(onset), 4),
         }
+        if include_velocity:
+            note["vel"] = int(velocity)
         if cc is not None:
             note["cc_energy"] = round(float(cc), 3)
         score.append(note)

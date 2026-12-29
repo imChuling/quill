@@ -201,7 +201,7 @@ class BridgeCaptureMixin:
         except Exception:
             return None
 
-    def _capture_audio(self, y, sr, name="capture", f0_hint=None, keep_raw=True, gate=1.0):
+    def _capture_audio(self, y, sr, name="capture", f0_hint=None, keep_raw=True, gate=1.0, behavior_audio=None, preview_audio=None):
         import warnings
 
         import numpy as np
@@ -215,6 +215,9 @@ class BridgeCaptureMixin:
         tex = bool(getattr(self, "_texture_mode", False))
         USER_TONES.mkdir(parents=True, exist_ok=True)
         y = np.asarray(y, np.float32)
+        # Keep this take independent of the playback selection and shared preview files.
+        self._capture_source = None
+        source_audio = (y if behavior_audio is None else behavior_audio).copy()
         if keep_raw:
             try:
                 _publish_take(USER_TONES / "_last_take_raw.wav", y, sr)
@@ -227,10 +230,11 @@ class BridgeCaptureMixin:
             from analysis.denoise import spectral_gate
 
             y = spectral_gate(y, sr, strength=float(gate))
-        try:
-            _publish_take(USER_TONES / "_last_take_gated.wav", y, sr)
-        except Exception:
-            pass
+        if preview_audio is None:
+            try:
+                _publish_take(USER_TONES / "_last_take_gated.wav", y, sr)
+            except Exception:
+                pass
         if tex and f0_hint is None:
             seg = y[: int(4 * sr)].astype(np.float64)
             S = np.abs(np.fft.rfft(seg * np.hanning(len(seg))))
@@ -263,6 +267,12 @@ class BridgeCaptureMixin:
             cv = float(meta.get("f0_cv", 0.0))
             win_ok = meta.get("window_found", True)
             if not win_ok and (vr < 0.5 or cv > 0.15):
+                if (keep_raw and behavior_audio is None and f0_hint is None
+                        and getattr(self, "_technique_mode", "") in ("label_factor61", "label_intent60", "label_grace60", "label_shape59", "label_course", "label_residual", "label_residual_context", "label_stable", "label_contour56", "label_evolution", "label_context", "label_chain", "label_sequence", "label_gesture", "label_unified")):
+                    from desktop.excitation_window import retry
+                    refined = retry(self, source_audio, sr, name, y)
+                    if refined is not None:
+                        return refined
                 if vr >= 0.85:
                     return {
                         "ok": False,
@@ -303,6 +313,11 @@ class BridgeCaptureMixin:
             else ("Warm" if centroid > 4 else "Mellow")
         )
         self._last_centroid = centroid
+        self._capture_source = (snap, centroid, source_audio, sr)
+        # The stable window is only for tone analysis. The Capture UI gates
+        # native fitting by the duration of the full take it can audition.
+        if preview_audio is not None:
+            y = preview_audio
         take_s = round(len(y) / sr, 1)
         win_used = bool((snap.get("meta", {}) or {}).get("window_found"))
         n_bins = 96
@@ -328,10 +343,12 @@ class BridgeCaptureMixin:
 
     def play_take(self, t0=None, t1=None):
         """Preview the latest take."""
-        import sounddevice as sd
         import soundfile as sf
 
         from .bridge import USER_TONES
+        from .playback import STOPPED, playback
+
+        take = playback.request()
 
         p = USER_TONES / "_last_take_gated.wav"
         if not p.exists():
@@ -345,18 +362,16 @@ class BridgeCaptureMixin:
         if len(seg) < 100:
             return {"ok": False, "msg": "Empty span"}
         try:
-            sd.play(seg, sr, device=self._out_dev)
+            if not playback.play(take, seg, sr, device=self._out_dev, monitor=getattr(self, "engine", None)):
+                return dict(STOPPED)
         except Exception as e:
             return {"ok": False, "msg": str(e)[:70]}
         return {"ok": True, "dur": round(len(seg) / sr, 3)}
 
     def stop_take(self):
-        import sounddevice as sd
+        from .playback import playback
 
-        try:
-            sd.stop()
-        except Exception:
-            pass
+        playback.stop()
         return True
 
     def refine_capture(
@@ -374,6 +389,8 @@ class BridgeCaptureMixin:
         y, sr = sf.read(str(raw), dtype="float32")
         if getattr(y, "ndim", 1) > 1:
             y = y.mean(axis=1)
+        # The selected stable note refines timbre. Keep the entire take for phrasing.
+        full_take = y
         if lo_hz or hi_hz:
             from scipy.signal import butter, sosfiltfilt
 
@@ -398,6 +415,7 @@ class BridgeCaptureMixin:
             name="capture",
             f0_hint=(float(f0_hint) if f0_hint else None),
             keep_raw=False,
+            behavior_audio=full_take,
             gate=gate,
         )
 
@@ -442,88 +460,82 @@ class BridgeCaptureMixin:
             for f in sorted(USER_TONES.glob("*.npz")):
                 if f.stem.startswith("_"):
                     continue
-                disp, c = f.stem, 6.0
+                from desktop.capture_pairs import behavior_for
+
+                has_modes = False
+                has_register = has_dynamic = has_contrast = has_continuous = has_span = has_acoustic = False
+                matched, hybrid, native, detail, resonance, automatic = "", False, "", False, False, False
+                disp, c, paired, trained = f.stem, 6.0, "", ""
                 try:
                     m = load_snapshot(str(f)).get("meta", {}) or {}
                     disp = m.get("disp", f.stem)
                     c = float(m.get("centroid", 6.0))
+                    paired = behavior_for(m, f.stem)
+                    if paired and m.get("capture_id"):
+                        from desktop.research_models import paired_model
+                        trained = paired_model(m["capture_id"], f.stem)
+                        if trained:
+                            from desktop.match import matched_base, model_info
+                            from desktop.hybrid_capture import METHOD
+                            matched = matched_base(trained)
+                            from desktop.native_capture import METHOD as NATIVE
+                            info = model_info(trained)
+                            hybrid = info.get("method") == METHOD
+                            if info.get("method") == NATIVE:
+                                native = info["base"]
+                                detail = info.get("detail_version") == 2
+                                resonance = detail and bool(info.get("resonance") or info.get("balance"))
+                                automatic = bool(info.get("automatic"))
+                                has_modes = bool(info.get('modal73'))
+                                has_register = detail and bool(info.get("register"))
+                                has_acoustic = bool(info.get("acoustics"))
+                                has_span = has_acoustic and bool(info.get("span"))
+                                has_continuous = has_span and bool(info.get("continuous"))
+                                has_contrast = has_continuous and bool(info.get("contrast"))
+                                has_dynamic = has_register and bool(info.get("dynamic"))
                 except Exception:
                     pass
                 out.append(
-                    {"name": f.stem, "disp": disp, "builtin": False, "css": self._tone_css(c, disp)}
+                    {"name": f.stem, "disp": disp, "builtin": False,
+                     "behavior": paired, "trained": trained, "matched": matched, "hybrid": hybrid, "native": native, "modal73": has_modes, "automatic": automatic, "register": has_register, "dynamic": has_dynamic, "acoustic": has_acoustic, "span": has_span, "continuous": has_continuous, "contrast": has_contrast, "detail": detail, "resonance": resonance, "css": self._tone_css(c, disp)}
                 )
         except Exception:
             pass
         return out
 
-    def save_timbre(self, name):
-        """Save the most recently captured timbre under a name."""
-        from snapshot import save_snapshot
+    def save_timbre(self, name, train=False, base=None, match=False):
+        """Save one recording, independent of any subsequent keyboard preset switch."""
+        from desktop.capture_pairs import save_capture
 
-        from .bridge import USER_TONES
+        try:
+            return save_capture(self, name, train, base, match)
+        except Exception as exc:
+            return {"ok": False, "msg": str(exc)[:150]}
 
-        if self._last_snap is None:
-            return {"ok": False, "msg": "Capture a tone first"}
-        if (self._last_snap.get("meta", {}) or {}).get("proxy_of"):
-            # the engine holds the live stand-in of a built-in or baked timbre: saving it would only copy a built-in
-            # into the user's list under a second name
-            return {"ok": False, "msg": "This is a built-in timbre. Capture a sound to save your own."}
-        safe = self._safe_name(name)
-        snap = dict(self._last_snap)
-        meta = dict(snap.get("meta", {}) or {})
-        meta["disp"] = str(name).strip() or safe
-        meta["centroid"] = self._last_centroid
-        snap["meta"] = meta
-        USER_TONES.mkdir(parents=True, exist_ok=True)
-        save_snapshot(str(USER_TONES / safe), snap)
-        import shutil
-        import tempfile
-        import threading
+    def behavior_status(self, job_id=None):
+        from desktop.capture_pairs import library_lock
 
-        take = USER_TONES / "_last_take_raw.wav"
-        if not take.exists():
-            take = USER_TONES / "_last_take_gated.wav"
-        job = {"name": safe, "state": "extracting", "result": None}
-        if take.exists():
-            tmp = Path(tempfile.mkdtemp(prefix="quill_beh_")) / f"{safe}.wav"
-            shutil.copy2(str(take), str(tmp))
+        with library_lock:
+            job = (getattr(self, "_capture_jobs", {}).get(job_id) if job_id
+                   else getattr(self, "_beh_job", None))
+            return dict(job) if job else {"state": "idle"}
 
-            def _run():
-                try:
-                    result = self.import_style_from_wav(tmp, name=safe)
-                except Exception as e:
-                    result = {"ok": False, "msg": str(e)[:80]}
-                finally:
-                    with self._state_lock:
-                        job["result"] = result
-                        job["state"] = "done"
-                    shutil.rmtree(tmp.parent, ignore_errors=True)
-
-            threading.Thread(target=_run, daemon=True, name="behavior-extract").start()
-        else:
-            job["state"], job["result"] = "done", {"ok": False, "msg": "no take file"}
-        self._beh_job = job
-        return {"ok": True, "name": safe, "disp": meta["disp"], "behavior": {"state": job["state"]}}
-
-    def behavior_status(self):
-        job = getattr(self, "_beh_job", None)
-        if job is None:
-            return {"state": "idle"}
-        return {"state": job["state"], "name": job["name"], "result": job["result"]}
-
-    def load_tone(self, name):
+    def load_tone(self, name, selection=None):
         """Load a tone from the library and hot-swap it."""
         from snapshot import load_snapshot
 
+        ticket = self._begin_timbre(selection)
+        if ticket is None:
+            return {"ok": False, "msg": "Another timbre was selected"}
         path = self._default_path if name == "__default__" else self._tone_path(name)
         if path is None or not Path(path).exists():
             return {"ok": False, "msg": "Tone not found"}
         snap = load_snapshot(str(path))
         meta = snap.get("meta", {}) or {}
         disp = "Synth Pad" if name == "__default__" else meta.get("disp", name)
-        return self._apply_snapshot(snap, name, disp)
+        return self._apply_snapshot(snap, name, disp, ticket)
 
-    def _apply_snapshot(self, snap, name, disp):
+    def _apply_snapshot(self, snap, name, disp, ticket):
         """Build the live instrument from a snapshot and hot-swap it into the real-time engine."""
         import numpy as np
 
@@ -538,14 +550,16 @@ class BridgeCaptureMixin:
         Hs = np.asarray(inst.H_steady, np.float64)
         nl = 0.6 if tex else float(meta.get("noise_level") or self._auto_noise_level(Hs))
         inst.noise_level = nl
-        self.params["noise"] = nl
-        self._swap_instrument(inst, snap)
         idx = np.arange(1, len(Hs) + 1)
-        self._last_centroid = float((idx * Hs).sum() / (Hs.sum() + 1e-9))
+        centroid = float((idx * Hs).sum() / (Hs.sum() + 1e-9))
+        if not self._swap_instrument(inst, snap, ticket=ticket, noise=nl, centroid=centroid):
+            return {"ok": False, "msg": "Another timbre was selected"}
         return {
             "ok": True,
             "name": name,
             "disp": disp,
+            "has_attack": bool(np.any(inst.attack_grain)),
+            "has_noise": bool(np.any(inst.noise_table)),
             "f0": round(float(snap.get("f0_ref", 0)) or 0, 1),
             "harm": [float(x) for x in (Hs / (Hs.max() + 1e-9))[:24]],
             "noise": nl,
@@ -614,7 +628,7 @@ class BridgeCaptureMixin:
             "noise_hz": np.linspace(0.0, model.harm.sr / 2.0, len(spec)),
         }
 
-    def load_timbre_proxy(self, instrument):
+    def load_timbre_proxy(self, instrument, selection=None):
         """Make the keys play a render-only timbre.
 
         A DDSP timbre has no real-time voice: the piano roll renders it offline. For live playing, one held note is
@@ -630,17 +644,20 @@ class BridgeCaptureMixin:
         from .bridge import USER_TONES
 
         key = str(instrument or "")
+        ticket = self._begin_timbre(selection)
+        if ticket is None:
+            return {"ok": False, "msg": "Another timbre was selected"}
         ckpt = self._ddsp_ckpt(key)
         if ckpt is None:
             return {"ok": False, "msg": f"Unknown timbre {key!r}"}
-        disp = key[5:] if key.startswith("ddsp:") else {"glass": "Wine glass"}.get(key, key.capitalize())
+        disp = key[5:] if key.startswith("ddsp:") else {"glass": "Wine Glass"}.get(key, key.capitalize())
         path = USER_TONES / f"_proxy_{self._safe_name(key.replace(':', '_'), 'ddsp')}.npz"
         try:
             if path.exists() and path.stat().st_mtime >= ckpt.stat().st_mtime:
                 cached = load_snapshot(str(path))
                 cm = cached.get("meta", {}) or {}
                 if cm.get("proxy_ckpt") == ckpt.name and cm.get("proxy_version") == self.PROXY_VERSION:  # made from this checkpoint
-                    return dict(self._apply_snapshot(cached, key, disp), proxy=True)
+                    return dict(self._apply_snapshot(cached, key, disp, ticket), proxy=True)
             import librosa
             import numpy as np
 
@@ -681,7 +698,9 @@ class BridgeCaptureMixin:
             if t_rms > 0 and ratio_ref > 0:
                 snap["N_env"] = np.asarray(snap["N_env"], np.float64) * (ratio_ref * h_rms / (t_rms * self._PROXY_NOISE_KNOB))
                 meta["noise_level"] = self._PROXY_NOISE_KNOB
-            res = self._apply_snapshot(snap, key, disp)
+            res = self._apply_snapshot(snap, key, disp, ticket)
+            if not res["ok"]:
+                return res
             meta["noise_level"] = res["noise"]  # the level in use, so later loads match
             USER_TONES.mkdir(parents=True, exist_ok=True)
             save_snapshot(str(path), snap)
@@ -690,57 +709,50 @@ class BridgeCaptureMixin:
             return {"ok": False, "msg": str(e)[:80]}
 
     def rename_tone(self, name, new_name):
-        from snapshot import load_snapshot, save_snapshot
-
-        from .bridge import USER_TONES
+        from desktop.capture_pairs import behavior_for, editing_error, library_lock, publish
+        from snapshot import load_snapshot
 
         if name == "__default__":
             return {"ok": False, "msg": "Cannot rename default"}
-        src = self._tone_path(name)
-        if src is None or not src.exists():
-            return {"ok": False, "msg": "Tone not found"}
-        safe = self._safe_name(new_name, "")
+        safe = self._safe_name(new_name, "").lstrip("_")
         if not safe:
             return {"ok": False, "msg": "Empty name"}
-        dst = USER_TONES / (safe + ".npz")
-        if dst.exists() and dst != src:
-            return {"ok": False, "msg": "Name already taken"}
-        try:
-            snap = load_snapshot(str(src))
-            meta = dict(snap.get("meta", {}) or {})
-            meta["disp"] = str(new_name).strip() or safe
-            snap["meta"] = meta
-            save_snapshot(str(USER_TONES / safe), snap)
-            if dst != src:
-                src.unlink()
+        with library_lock:
+            src, dst = self._tone_path(name), self._tone_path(safe)
+            if src is None or not src.exists() or dst is None:
+                return {"ok": False, "msg": "Tone not found"}
+            if error := editing_error(self, name):
+                return error
+            if dst.exists() and dst != src:
+                return {"ok": False, "msg": "Name already taken"}
             try:
-                from neural.neural_take import USER_STYLES_DIR
-                beh_src = USER_STYLES_DIR / f"{name}.npz"
-                if beh_src.exists() and safe != name:
-                    beh_src.rename(USER_STYLES_DIR / f"{safe}.npz")
-                    self._neural()._custom_nns.pop(name, None)
-            except Exception:
-                pass
-            return {"ok": True, "name": safe, "disp": meta["disp"]}
-        except Exception as e:
-            return {"ok": False, "msg": str(e)[:60]}
+                snap = load_snapshot(str(src))
+                meta = snap["meta"]
+                meta["disp"] = str(new_name).strip()
+                meta.setdefault("captured_behavior", behavior_for(meta, name))
+                publish(dst, snap, new=dst != src)
+                if dst != src:
+                    src.unlink()
+                return {"ok": True, "name": safe, "disp": meta["disp"]}
+            except Exception as exc:
+                return {"ok": False, "msg": str(exc)[:100]}
 
     def delete_tone(self, name):
+        from desktop.capture_pairs import editing_error, library_lock
 
         if name == "__default__":
             return {"ok": False, "msg": "Cannot delete default"}
-        path = self._tone_path(name)
-        if path is None:
-            return {"ok": False, "msg": "Invalid tone name"}
-        try:
-            path.unlink()
+        with library_lock:
+            path = self._tone_path(name)
+            if path is None:
+                return {"ok": False, "msg": "Invalid tone name"}
+            if error := editing_error(self, name):
+                return error
             try:
-                self._neural().delete_style(str(name))
-            except Exception:
-                pass
-            return {"ok": True}
-        except Exception as e:
-            return {"ok": False, "msg": str(e)[:60]}
+                path.unlink()
+                return {"ok": True}
+            except Exception as exc:
+                return {"ok": False, "msg": str(exc)[:60]}
 
     def set_adsr(self, a, d, s, r):
         self.engine.adsr = {

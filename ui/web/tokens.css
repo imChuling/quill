@@ -1,0 +1,66 @@
+/* Quill's materials, shared by the workspace and the Capture window: warm black, ivory paper, brass, dark metal.
+   Petrol marks the timbre and rose marks the behavior, as in the tone and touch sections of the original Studio. */
+:root {
+  --ink: #191917;
+  --ink-2: #1e1b15;
+  --ink-3: #2a2620;
+  --hover: #38322a;
+  --line: rgba(176,141,79,.32);
+  --text: #ece4d1;
+  --muted: #ab9b74;
+  --head: #c9a86a;
+  --value: #c9a86a;
+  --tone: #9cc4c4;
+  --hand: #edafb8;
+  --brass: linear-gradient(160deg, #cdab6d, #a98a4a 60%, #8d7039);
+  --metal: radial-gradient(circle at 50% 30%, rgba(255,246,224,.16), rgba(255,246,224,0) 50%), conic-gradient(#34302a, #47423a, #272320, #47423a, #2b2722, #1b1814, #47423a, #272320, #34302a);
+  --rim: 0 0 0 1.5px #0c0a07, 0 0 0 3px #3b3e44, 0 0 0 4px rgba(176,186,194,.5);
+  --live: #6fae7a;
+  --rec: #c9524b;
+  --serif: 'Cormorant Garamond', Georgia, serif;
+  --sc: 'Cormorant SC', 'Cormorant Garamond', serif;
+  --mono: 'Spline Sans Mono', ui-monospace, monospace;
+  color-scheme: dark;
+}
+.paper {
+  --ink-2: #dedbd2;
+  --ink-3: #ece8df;
+  --hover: #f7f3ea;
+  --line: rgba(122,94,38,.36);
+  --text: #23201a;
+  --muted: #6b5a35;
+  --head: #7a5e26;
+  --value: #7a5e26;
+  --tone: #4a6f71;
+  --hand: #a4555f;
+  color: var(--text);
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--ink); color: var(--text); font: 500 15px/1.35 var(--serif); }
+body { -webkit-user-select: none; user-select: none; -webkit-font-smoothing: antialiased; }
+button, input, select { font: inherit; color: inherit; }
+[hidden] { display: none !important; }
+
+.btn, .field { height: 32px; border: 1px solid var(--line); border-radius: 6px; background: var(--ink-3); }
+.btn, .field, select { font: 500 11.5px/1 var(--mono); letter-spacing: .02em; }
+.btn { padding: 1px 12px 0; display: inline-flex; align-items: center; justify-content: center; gap: 7px; white-space: nowrap; cursor: pointer; transition: background .15s, border-color .15s; }
+.btn:hover:enabled { background: var(--hover); border-color: var(--head); }
+.btn:active:enabled { background: var(--ink-2); }
+.btn[aria-pressed=true] { background: var(--ink-3); border-color: var(--head); color: var(--head); }
+.btn.quiet { background: none; border-color: transparent; color: var(--muted); }
+.btn.quiet:hover:enabled { color: var(--text); background: var(--ink-3); }
+.btn.quiet[aria-pressed=true] { border-color: var(--head); color: var(--head); background: var(--ink-3); }
+.btn.gold { background: var(--brass); border-color: #6f5a2e; color: #1b1408; box-shadow: inset 0 1px 1px rgba(255,240,200,.45); }
+.btn.gold:hover:enabled { background: var(--brass); border-color: #6f5a2e; filter: brightness(1.1); }
+.btn:disabled { opacity: .42; cursor: default; }
+.field { padding: 0 9px; min-width: 0; -webkit-user-select: text; user-select: text; }
+.field::placeholder { color: var(--muted); }
+select { -webkit-appearance: none; appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%239a7c40' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1 1 4 4 4-4'/%3E%3C/svg%3E") !important; background-repeat: no-repeat !important; background-position: right 10px center !important; padding-right: 26px !important; text-overflow: ellipsis; }
+select.field { cursor: pointer; }
+input[type=checkbox] { accent-color: #9a7c40; width: 15px; height: 15px; margin: 0; flex: none; }
+:focus-visible { outline: 2px solid var(--head); outline-offset: 2px; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: rgba(176,141,79,.45); border-radius: 4px; }
+.num { font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }

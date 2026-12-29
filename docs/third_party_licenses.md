@@ -1,11 +1,6 @@
-# Third-party dependencies and licenses
+# Third-party licenses
 
-Quill's own code is released under CC BY-NC 4.0. This file lists what it
-depends on and the terms that come with each part.
-
-In short: the real-time core uses only permissively licensed libraries (BSD, MIT, Apache,
-ISC), with no GPL code. The terms to watch are the research-only datasets and a few
-pretrained models with non-commercial weights.
+Quill uses [CC BY-NC 4.0](../LICENSE). The tables below summarize the terms recorded for external libraries, models and datasets. The release omits the study datasets and [trained assets](../checkpoints/MODEL_CARDS.md).
 
 ## Runtime libraries
 
@@ -14,7 +9,7 @@ pretrained models with non-commercial weights.
 | numpy, scipy | BSD-3 | |
 | numba | BSD-2 | |
 | librosa | ISC | |
-| soundfile | BSD-3; the bundled libsndfile is LGPL-2.1 | linked dynamically, do not link statically |
+| soundfile | BSD-3 (libsndfile LGPL-2.1) | Use dynamic linking for libsndfile |
 | sounddevice | MIT (PortAudio, MIT) | |
 | mido, python-rtmidi | MIT (RtMidi, MIT-like) | |
 | pywebview | BSD-3 | |
@@ -27,24 +22,19 @@ pretrained models with non-commercial weights.
 
 | Model | Used for | License |
 |---|---|---|
-| PESTO | f0 estimation in the capture path | code LGPL-3.0; used as an installed package, its code is not copied into this repository |
+| PESTO | Pitch estimation in the capture path | LGPL-3.0 code, installed separately |
 | basic-pitch | note transcription | Apache-2.0 |
-| Demucs (htdemucs_6s) | optional stem separation before capture | code MIT; the weights were trained partly on research-only data such as MUSDB18, so use them for research and non-commercial work only |
-| MERT-v1-95M | offline technique-classification probe, not part of the app | weights CC BY-NC 4.0 |
+| Demucs (htdemucs_6s) | optional stem separation before capture | MIT code. Weights trained partly on research data including MUSDB18. Use for non-commercial research. |
+| MERT-v1-95M | Offline technique classification | weights CC BY-NC 4.0 |
 | MIDI-DDSP | evaluation baseline and teacher for the optional distillation model | Apache-2.0 |
 
 ## Datasets
 
-None of these datasets is redistributed here.
-
 | Dataset | Used for | License and terms |
 |---|---|---|
-| URMP | violin and trumpet DDSP models and behavior libraries | no standard license; registration and citation required; no terms for derived data, so the derived models and libraries are not published |
-| decent\|SAMPLES Wine Glasses | glass DDSP model and behavior library (the paper's case study) | free sample library; its license does not clearly cover training, so the derived model and library are not published |
+| URMP | violin and trumpet DDSP models and behavior libraries | Registration and citation required. No standard license or explicit terms for derived data. |
+| decent\|SAMPLES Wine Glasses | glass DDSP model and behavior library (the paper's case study) | Free samples. Training rights unclear. |
 | GuitarSet | guitar DDSP model and behavior library | CC BY 4.0 |
 | IDMT-SMT-Guitar, IDMT-SMT-Bass | technique-classification evaluation | non-commercial research only |
 | TinySOL | timbre-fidelity evaluation | CC BY 4.0 |
 | NSynth | timbre-fidelity evaluation | CC BY 4.0 |
-
-No model or behavior library trained on these datasets is published; see
-`checkpoints/MODEL_CARDS.md`.

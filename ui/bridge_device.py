@@ -11,7 +11,7 @@ from __future__ import annotations
 class BridgeDeviceMixin:
 
     def _open_midi(self, name=None):
-        """Open an external MIDI input (name=None takes the first). Messages go straight to the engine queue; no-op without a device."""
+        """Open an external MIDI input (name=None takes the first). The router handles key state before queueing engine events."""
         try:
             from runtime.midi_in import MidiInput
 
@@ -62,6 +62,25 @@ class BridgeDeviceMixin:
 
     def midi_name(self):
         return self._fix_midi_name(self._midi.port_name) if self._midi else None
+
+    def audio_status(self):
+        """Whether the output stream is delivering audio, and on which device.
+
+        The stream has to be active and its callback must have run since the last poll, so a device that
+        disappeared does not keep showing as connected."""
+        eng, seen = self.engine, getattr(self, "_audio_seen", 0)
+        stream = getattr(eng, "_stream", None)
+        self._audio_seen = int(getattr(eng, "_stream_samples", 0))
+        name = None
+        try:
+            on = bool(stream is not None and stream.active and self._audio_seen != seen)
+            if stream is not None:
+                import sounddevice as sd
+
+                name = sd.query_devices(stream.device)["name"]
+        except Exception:
+            on = False
+        return {"on": on, "name": name}
 
     # ---- Device panel ----
     def list_devices(self):

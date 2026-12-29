@@ -5,6 +5,7 @@ import queue
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -115,6 +116,10 @@ def test_bake_launches_from_repo_and_uses_configured_output(tmp_path, monkeypatc
     import ui.bridge as desktop
     from ui.bridge_capture import _publish_take
 
+    # This test inspects the command sent to a mocked subprocess. It never loads weights.
+    checkpoint = tmp_path / "base.pt"
+    checkpoint.touch()
+    monkeypatch.setitem(nt.INSTRUMENTS["glass"], "ckpt", checkpoint)
     out = tmp_path / "baked tones"
     monkeypatch.setattr(desktop, "USER_TONES", tmp_path)
     monkeypatch.setattr(nt, "USER_DDSP_DIR", out)
@@ -188,16 +193,18 @@ def test_released_strum_callback_cannot_start_a_note_or_steal_its_repress(monkey
         b.note_on(m, 90)
     for m in [60, 64, 67]:
         b.note_off(m)
-    stale, = timers
+    stale, pending_release = timers
     stale.cancel.assert_called_once()
     # Force the race in which a cancelled callback already woke up.
     stale.fire()
-    assert all(n["midi"] != 67 for n in b.record_poll()["notes"])
+    assert [n["vel"] for n in b.record_poll()["notes"] if n["midi"] == 67] == [90]
     b.note_on(67, 91, "strum")
+    pending_release.cancel.assert_called_once()
     stale.fire()
+    pending_release.fire()
     timers[-1].fire()
     b.note_off(67)
-    assert [n["vel"] for n in b.record_stop() if n["midi"] == 67] == [91]
+    assert [n["vel"] for n in b.record_stop() if n["midi"] == 67] == [90, 91]
     events = [(i * 0.05, *ev) for i, ev in enumerate(_drain(b))]
     audio = b.engine.render_offline(events, 2.0)
     assert np.max(np.abs(audio[-b.engine.sr // 10:])) < 1e-6
@@ -532,18 +539,40 @@ def test_pending_pick_rebuild_does_not_replace_a_newly_loaded_timbre(tmp_path, m
 
 
 @needs_ckpt
-def test_live_violin_press_vibrates_and_trumpet_and_glass_hold_steady():
+@pytest.mark.parametrize("mode", ["classic", "expressive", "expressive-after-run"])
+def test_live_violin_press_vibrates_and_trumpet_and_glass_hold_steady(mode, monkeypatch):
     """A key press is queried as a note inside a phrase. With the violin behavior even a short press carries vibrato
     at every pitch; the trumpet and glass behaviors hold the pitch."""
     b = QuillBridge()
     b.set_param("vibdepth", 0.3)
+    _drain(b)  # the knob also sends a vibrato event to the engine
+    b.set_expressive_keys(mode != "classic")
+    now = 0.0
+    monkeypatch.setattr(bridge_mod, "time", SimpleNamespace(perf_counter=lambda: now))
 
     def stats(beh):
+        nonlocal now
         assert b.set_live_behavior(beh, wait=True)["ok"]
-        shares, pps = [], []
-        for midi in range(55, 88, 4):
+        shares, pps, loops, rows = [], [], [], set()
+        for midi in range(55, 88, 4 if mode == "classic" else 1):
             b._live_dur = 0.5
-            f0 = np.asarray(b._live_ctl(midi, 100, "pluck", -1)[0])
+            if mode == "classic":
+                ctl = b._live_ctl(midi, 100, "pluck", -1)
+            else:
+                now += 3.0
+                run = [midi - 5, midi - 3, midi - 2] if mode == "expressive-after-run" else []
+                for pitch in run + [midi]:
+                    assert b.note_on(pitch, 100) == "pluck"
+                    event = b._q.get_nowait()
+                    assert event.kind == "ctl" and len(event.value) == 7
+                    now += 0.125 if pitch != midi else 1.2
+                    b.note_off(pitch)
+                    assert b._q.get_nowait().kind == "off"
+                    now += 0.055
+                ctl = event.value
+                loops.append(ctl[5] is not None)
+                rows.add(b._live_player.row)
+            f0 = np.asarray(ctl[0])
             c = 1200 * np.log2(f0 / (440.0 * 2 ** ((midi - 69) / 12)))
             c = c[int(0.2 * len(c)) : int(0.95 * len(c))]
             x = np.linspace(-1, 1, len(c))
@@ -552,6 +581,9 @@ def test_live_violin_press_vibrates_and_trumpet_and_glass_hold_steady():
             fr = np.fft.rfftfreq(4096, 1 / 250.0)
             shares.append(spec[(fr >= 4.5) & (fr <= 7.5)].sum() / (spec[(fr >= 1) & (fr <= 12)].sum() + 1e-12))
             pps.append(np.ptp(r))
+        if beh == "violin" and mode != "classic":
+            assert np.mean(loops) >= 0.8
+            assert len(rows) > 1
         return np.array(shares), np.array(pps)
 
     sh, pp = stats("violin")

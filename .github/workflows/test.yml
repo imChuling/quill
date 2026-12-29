@@ -1,48 +1,64 @@
-name: Tests
-
+name: Public checkout
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/**']
   pull_request:
     branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
-  test:
+  headless:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        no_jit: ['0', '1']
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.10"
+          python-version: '3.10'
           cache: pip
-
-      - name: Install dependencies
-        run: pip install -r requirements-ci.txt
-
-      - name: Lint
-        run: ruff check .
-
-      - name: Piano roll regression tests
-        run: node --test tests/pianoroll.test.cjs
-
-      - name: Test
-        run: pytest tests -q -m "not slow"
-
-  test-nojit:
-    runs-on: ubuntu-latest
-    env:
-      QUILL_NO_JIT: "1"
+          cache-dependency-path: requirements-ci.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install CPU dependencies
+        run: |
+          python -m pip install torch==2.10.0 torchaudio==2.10.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements-ci.txt
+          python -m pip check
+      - name: Run headless tests
+        run: |
+          if [ "${{ matrix.no_jit }}" = 1 ]; then export QUILL_NO_JIT=1; fi
+          python -m pytest tests -q -m "not slow" -rs
+      - name: Check the desktop interface and study records
+        if: matrix.no_jit == '0'
+        run: |
+          node --test tests/*.test.cjs
+          python eval/listening/analyze_study_v2.py
+          git diff --exit-code -- eval/listening/listening_stats_v2.json
+          python tools/reproduce_lbd.py --check-only
+          python .github/check_lint.py
+  desktop:
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.10"
+          python-version: '3.10'
+          architecture: arm64
           cache: pip
-
-      - name: Install dependencies
-        run: pip install -r requirements-ci.txt
-
-      - name: Test (numpy fallback, no JIT)
-        run: pytest tests -q -m "not slow"
+          cache-dependency-path: desktop/packaging/runtime-lock.txt
+      - name: Install the desktop environment
+        run: |
+          python -m pip install -r desktop/packaging/runtime-lock.txt
+          python -m pip check
+      - name: Capture two sources and cross both pairs
+        run: |
+          python -m desktop --help
+          python -m tests.public_smoke
+          python -m tests.research_smoke

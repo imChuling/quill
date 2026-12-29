@@ -174,9 +174,14 @@ class DDSPDecoder(nn.Module):
         self.out = nn.Linear(hidden, 1 + n_harm + n_noise)
         self.n_harm, self.n_noise = n_harm, n_noise
 
-    def forward(self, f0, loud):
+    def forward(self, f0, loud, input_delta=None):
         x = torch.cat([f0 / 500.0, loud], -1)  # coarse normalization
-        h = self.inp(x)
+        if input_delta is None:
+            h = self.inp(x)
+        else:
+            h = self.inp[0](x) + input_delta
+            for layer in list(self.inp)[1:]:
+                h = layer(h)
         if self.temporal == "gru":
             h, _ = self.gru(h)
         else:  # causal transformer (only sees ≤t)
@@ -217,12 +222,13 @@ class DDSP(nn.Module):
         edge = float(ratio) * f0  # [B,T,1]
         return ((centers - 0.5 * edge) / (0.5 * edge).clamp(min=1e-6)).clamp(0.0, 1.0)
 
-    def forward(self, f0, loud, noise_gain=1.0, noise_gate_db=-1.5, noise_lowcut=None, harm_max=None):
+    def forward(self, f0, loud, noise_gain=1.0, noise_gate_db=-1.5, noise_lowcut=None, harm_max=None,
+                input_delta=None):
         """noise_lowcut: None or 0 (default, paper behavior) leaves the noise branch as trained. A ratio r > 0 removes
         its bands below r·f0 (see noise_lowcut_gain). The trained noise branches put most of their energy into the
         lowest band (0 to about 120 Hz), below any note these instruments play.
         harm_max: None (default, paper behavior) or the highest trained harmonic number (see HarmonicSynth.forward)."""
-        amp, dist, nmag = self.dec(f0, loud)
+        amp, dist, nmag = self.dec(f0, loud) if input_delta is None else self.dec(f0, loud, input_delta)
         if noise_lowcut:
             nmag = nmag * self.noise_lowcut_gain(f0, noise_lowcut)
         noise = self.noise(nmag)

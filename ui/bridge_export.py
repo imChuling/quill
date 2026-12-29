@@ -1,10 +1,52 @@
-"""Piano-roll export (MIDI / WAV / neural WAV), metronome and recording (Bridge mixin).
+"""Export a recorded performance or an editable score.
 
-Recording uses timestamped events from the engine queue. record_poll pairs the logged events
-into notes for live display in the piano roll, and record_stop pairs them and aligns the first note to 0.
+The roll pairs timestamped key events for display. The original performance
+keeps its audio and MIDI controls separately in ui.performance_take.
 """
 
 from __future__ import annotations
+
+import threading
+from contextlib import contextmanager
+
+
+class _SpectralControls:
+    """One offline renderer at a time uses the process-wide voice settings.
+
+    The lock protects admission and deferred writes, never the render itself.
+    Reject a second job instead of silently giving it the first job's controls.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._active = False
+        self._pending = {}
+
+    def update(self, setter, value):
+        with self._lock:
+            if self._active:
+                self._pending[setter] = value
+            else:
+                setter(value)
+
+    @contextmanager
+    def render(self):
+        with self._lock:
+            if self._active:
+                raise RuntimeError("A render is in progress. Wait for it to finish and try again.")
+            self._active = True
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._active = False
+                pending, self._pending = self._pending, {}
+                for setter, value in pending.items():
+                    setter(value)
+
+
+# Plain WAV and Instant Notes share synth.voice settings across all bridges.
+_spectral_controls = _SpectralControls()
 
 
 class BridgeExportMixin:
@@ -14,7 +56,11 @@ class BridgeExportMixin:
         return self._gi.notes_to_events(notes)
 
     def export_take(self, notes, bpm=120.0, fmt="wav", path=None, neural_opts=None):
-        """Export the whole piano roll: fmt='midi' / 'wav' / 'wav_neural:<instrument>'."""
+        """Write to a staging path. desktop.exchange publishes the finished file."""
+        if isinstance(neural_opts, dict) and neural_opts.get("recorded_id") and path:
+            from ui.performance_take import export
+
+            return export(self, neural_opts["recorded_id"], bpm, fmt, path)
         if str(fmt).startswith("wav_neural"):
             if not notes:
                 return {"ok": False, "msg": "Nothing to export"}
@@ -59,15 +105,24 @@ class BridgeExportMixin:
 
                 import soundfile as sf
 
+                from neural.loudness import level
                 from runtime.engine import Engine
 
-                inst = copy.copy(self.engine.instrument)
-                eng = Engine(inst, eval_mode=True)
-                evs = self._take_events(notes)
-                dur = max(float(n["start"]) + float(n["len"]) for n in notes) + 1.5
-                from neural.loudness import level
+                with _spectral_controls.render():
+                    inst = copy.copy(self.engine.instrument)
+                    from ui.studio_instant import PICK, configure_pick
 
-                y = level(eng.render_offline(evs, dur), eng.sr)  # same loudness as the neural export
+                    eng = Engine(inst, eval_mode=True)
+                    configure_pick(eng, self.params.get("pick", PICK))
+                    # Keep the roll's envelope and vibrato controls, not its
+                    # running voices, MIDI state or monitor volume. WAVs use level().
+                    eng.adsr = dict(self.engine.adsr)
+                    eng.vib_rate_hz = self.engine.vib_rate_hz
+                    eng.vib_max_cents = self.engine.vib_max_cents
+                    evs = self._take_events(notes)
+                    dur = max(float(n["start"]) + float(n["len"]) for n in notes) + 1.5
+                    samples = eng.render_offline(evs, dur)
+                y = level(samples, eng.sr)
                 sf.write(str(path), y, eng.sr)
             return {"ok": True, "path": str(path)}
         except Exception as e:

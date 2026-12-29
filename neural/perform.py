@@ -371,7 +371,7 @@ def control_from_behavior(
                 pitch_d = np.clip(pitch_d, -50.0, 50.0)
             if cutoff < nyq:
                 sos = butter(2, cutoff / nyq, btype="low", output="sos")
-                pitch_d = sosfiltfilt(sos, pitch_d)
+                pitch_d = sosfiltfilt(sos, pitch_d, padlen=min(n - 1, 9))
             # Attack scoops in the vocal library reach ±400 c and put the first third of fast notes out of tune.
             # Clamping to ±50 c keeps slow drift and cuts large scoops.
             pitch_d = np.clip(pitch_d, -50.0, 50.0)
@@ -384,7 +384,7 @@ def control_from_behavior(
 
                 nyq = FPS / 2.0
                 sos_d = butter(2, 2.0 / nyq, btype="low", output="sos")
-                pitch_d = pitch_d - sosfiltfilt(sos_d, pitch_d)
+                pitch_d = pitch_d - sosfiltfilt(sos_d, pitch_d, padlen=min(n - 1, 9))
             pitch_d = np.clip(pitch_d, -35.0, 35.0)
 
         # uniform mode (ablation): every note detrended and clamped to ±50 c whatever its label
@@ -427,7 +427,7 @@ def control_from_behavior(
                 u = np.linspace(0.0, 1.0, a)
                 base[:a] = 0.05 + 0.95 * (u * u * (3.0 - 2.0 * u))  # phrase start, the source's own attack time
             elif i == 0:
-                a = max(1, int(0.03 * FPS))
+                a = min(n, max(1, int(0.03 * FPS)))
                 base[:a] = np.linspace(0.05, 1.0, a)  # phrase start: a real attack
             elif not inner_rule:
                 pass  # no rule-based attack inside the phrase, left to the energy trajectory

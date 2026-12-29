@@ -8,7 +8,8 @@ Usage:
     python tools/reproduce_lbd.py --check-only # verify checkpoint hashes and eval_results structure
 
 Requires checkpoints (DDSP models + behavior libraries) in checkpoints/.
-Exit code 0 means all checks pass; 1 means a mismatch or missing data.
+Check-only validates the archive and any available hashes. Missing assets are
+reported but allowed in that mode. A full run requires all ten assets.
 """
 
 import hashlib
@@ -70,7 +71,7 @@ def _sha256(path):
     return h.hexdigest()
 
 
-# Every checkpoint is rebuilt locally (see README, Reproduce the paper).
+# Every checkpoint is rebuilt locally (see docs/research.md).
 NOT_RELEASED = set(CHECKPOINT_HASHES)  # no checkpoint is published; see checkpoints/MODEL_CARDS.md
 
 
@@ -155,18 +156,20 @@ def main():
         ok1, missing = verify_checkpoints()
         print("\n2/2  Verifying eval_results.json structure...")
         ok2 = verify_eval_structure(stored)
-        ok = ok1 and ok2
-        if ok and missing:
-            print(f"\nPASS: hashes and stored results check out; {len(missing)} of "
-                  f"{len(CHECKPOINT_HASHES)} checkpoints not present.")
-            print("      The full reproduction needs them, rebuilt locally "
-                  "(see README, Reproduce the paper).")
-            return 0
+        if not (ok1 and ok2):
+            print("\nArchive check failed. No evaluation was run.")
+            return 1
+        total = len(CHECKPOINT_HASHES)
+        print(f"\nStored fields checked. Verified {total - len(missing)}/{total} checkpoint hashes.")
+        if missing:
+            print("Full evaluation requires the missing assets. See docs/research.md.")
+        print("No audio rendered. No results reproduced.")
+        return 0
     else:
         _, missing = verify_checkpoints()
         if missing:
             print(f"\nCannot run the full reproduction: {len(missing)} checkpoints missing "
-                  f"({', '.join(missing)}). Rebuild them first; see README, Reproduce the paper.")
+                  f"({', '.join(missing)}). For the original asset requirements, see docs/research.md.")
             return 1
         print("Re-running full evaluation (this takes several minutes)...")
         from tools.eval_quill import main as run_eval

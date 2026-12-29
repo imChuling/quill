@@ -1,9 +1,8 @@
 """Quill app bridge: UI events -> real-time engine (runtime/engine).
 
-Key presses and knobs in the WebView call in through the pywebview js_api, which runs each method on its own thread.
-This class pushes events into the engine's SimpleQueue (the same path as midi_in); the engine consumes them on the
-sounddevice audio callback thread. UI-side calls only enqueue, change scalars or swap whole objects, so no work runs
-on the callback thread. Features are split into mixins: devices, neural rendering, capture, export, session.
+The MIDI router and WebView workers prepare gestures and trained attacks.
+The sounddevice callback consumes queued events, mixes voices and limits output.
+Device, neural rendering, capture, export and session methods live in mixins.
 """
 
 from __future__ import annotations
@@ -13,6 +12,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from time import perf_counter_ns
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -21,7 +21,7 @@ from runtime.engine import Event  # noqa: E402
 from runtime.gesture import GestureInterpreter  # noqa: E402
 from ui.bridge_capture import BridgeCaptureMixin  # noqa: E402
 from ui.bridge_device import BridgeDeviceMixin  # noqa: E402
-from ui.bridge_export import BridgeExportMixin  # noqa: E402
+from ui.bridge_export import BridgeExportMixin, _spectral_controls  # noqa: E402
 from ui.bridge_neural import BridgeNeuralMixin  # noqa: E402
 from ui.bridge_session import BridgeSessionMixin  # noqa: E402
 
@@ -30,8 +30,11 @@ USER_TONES = ROOT / "assets" / "user_tones"  # user-saved captured tones (.npz)
 
 
 class _RecQueue:
-    """Event queue proxy that every note source (on-screen keyboard, computer keyboard, external MIDI) goes through.
-    While recording, each event is timestamped into log. The engine only calls get_nowait()."""
+    """Feed the audio engine while keeping a separate event log for the roll.
+
+    Recording reads the log under the lock. The audio callback consumes the
+    queue directly, without waiting for a recording snapshot.
+    """
 
     def __init__(self):
         self._q: queue.SimpleQueue[Event] = queue.SimpleQueue()
@@ -69,6 +72,19 @@ class _RecQueue:
         return self._q.get_nowait()
 
 
+_arrival = threading.local()
+
+
+def _gesture_time(bridge):
+    """Use MIDI arrival, including a zero timestamp, before background work."""
+    mode = getattr(bridge, "_technique_mode", "") or ""
+    if mode == "inflect" or mode.startswith("label_"):
+        stamp = getattr(_arrival, "stamp", None)
+        if stamp is not None and getattr(_arrival, "owner", None) is bridge:
+            return stamp
+    return time.perf_counter()
+
+
 class _MidiRouter:
     """Routes external MIDI through the on-screen keyboard's articulation logic (on/off via note_on/off; other events go to the queue).
 
@@ -83,6 +99,10 @@ class _MidiRouter:
     def __init__(self, bridge):
         self._b = bridge
         self.error_flag = False
+        self._switches = set()
+        if getattr(bridge, "_technique_mode", None) in ("label_chain", "label_context", "label_evolution", "label_factor61", "label_intent60", "label_grace60", "label_shape59", "label_course", "label_residual", "label_residual_context", "label_stable", "label_contour56"):
+            # Prepare the worker on connection, outside the CoreMIDI callback.
+            self._ensure_worker()
 
     @classmethod
     def _ensure_worker(cls):
@@ -98,23 +118,40 @@ class _MidiRouter:
     @classmethod
     def _run(cls):
         while True:
-            router, ev = cls._jobs.get()
+            router, ev, arrival = cls._jobs.get()
+            _arrival.owner, _arrival.stamp = router._b, arrival
             try:
                 router._handle(ev)
             except Exception:
                 router.error_flag = True  # a bad event must not stop MIDI handling
             finally:
+                _arrival.owner = _arrival.stamp = None
                 cls._jobs.task_done()
 
     def put(self, ev):
+        arrival = time.perf_counter()
         self._ensure_worker()
-        self._jobs.put((self, ev))
+        self._jobs.put((self, ev, arrival))
 
     def flush(self):
         """Block until every queued event has been handled."""
         self._jobs.join()
 
     def _handle(self, ev):
+        # Only the opt-in external MIDI mode reserves notes 0..5. Consume the
+        # matching release even if the player changes modes while holding it.
+        if ev.kind == "off" and ev.note in self._switches:
+            self._switches.discard(ev.note)
+            return
+        if ev.kind == "on" and 0 <= ev.note < 6 and getattr(self._b, "_technique_mode", "") == "label_keys":
+            from desktop.techniques import KEY_LABELS
+            with self._b._key_lock:
+                if self._b._technique_mode == "label_keys" and ev.note not in self._b._held:
+                    self._b._key_label = KEY_LABELS[ev.note]
+                    self._switches.add(ev.note)
+                    return
+        if ev.kind in ("bend", "pedal", "cc") and hasattr(self._b, "_record_input"):
+            self._b._record_input(ev.kind, -1, ev.value)
         if ev.kind == "on":
             art = self._b.note_on(ev.note, ev.vel, "auto")
             hook = getattr(self._b, "on_art", None)  # show the MIDI note's articulation in the UI
@@ -141,15 +178,21 @@ class QuillBridge(
     """Real-time engine bridge: performance events, knobs, timbre hot swap. Other features live in the mixins."""
 
     def __init__(
-        self, snapshot=DEFAULT_SNAPSHOT, noise_level=0.02
+        self, snapshot=DEFAULT_SNAPSHOT, noise_level=0.02, *, key_pipeline=None
     ):  # noise layer defaults to 2%, adjustable with the Noise knob
         import numpy as np
 
-        from runtime.engine import Engine
+        from desktop.key_meter import KeyMeter
         from snapshot import load_snapshot
         from synth.instrument import build_instrument
+        from ui.performance_take import RecordingEngine
 
+        self._key_meter = KeyMeter()
+        self._key_pipeline = key_pipeline
         self._state_lock = threading.Lock()
+        self._plan_lock = threading.Lock()
+        self._plan_take = 0
+        self._click_take = 0
         self._key_lock = threading.Lock()
         self._pending_strums = {}
         self._q = _RecQueue()  # recording proxy queue shared by all note sources
@@ -157,7 +200,13 @@ class QuillBridge(
         inst = build_instrument(snap, noise_level=noise_level)
         # the default timbre's steady energy is the reference level for captured tones
         self._ref_energy = float(np.sqrt((np.asarray(inst.H_steady, np.float64) ** 2).sum())) or 0.3
-        self.engine = Engine(inst, eval_mode=False)
+        from ui.studio_instant import configure_pick
+
+        self.engine = RecordingEngine(inst, eval_mode=False)
+        configure_pick(self.engine)
+        self._trained = None
+        self._timbre_request = 0
+        self._page_selection = 0
         self.params = {}
         self._running = False
         self._midi = None
@@ -167,6 +216,13 @@ class QuillBridge(
         self._last_centroid = 6.0
         self._gi = GestureInterpreter()  # single source of thresholds and durations (legato_max_st, velocity -> slide speed, ...)
         self._held = []  # keys currently held live (in press order)
+        from desktop.performance_options import KEY_FLAGS
+
+        for flag in KEY_FLAGS:
+            setattr(self, "_" + flag, False)
+        self._technique_mode = "off"
+        self._live_player = None
+        self._live_generation = 0
         self._onsets = []  # recent onset times (strum window)
         self._sep_model = None  # lazily loaded Demucs cache
         self._in_dev = None  # selected recording input device (None=system default)
@@ -179,7 +235,10 @@ class QuillBridge(
         now = time.perf_counter()
         self._onsets = [t for t in self._onsets if now - t < self._gi.strum_window]
         self._onsets.append(now)
-        if len(self._onsets) >= self._gi.strum_min:
+        if len(self._onsets) >= self._gi.strum_min and not (
+            self._expressive_keys and self._live_player is not None
+            and (len(set(self._held)) < self._gi.strum_min - 1 or midi in self._held)
+        ):
             return "strum", -1
         if getattr(self, "_voice_mode", "solo") == "poly":
             return "pluck", -1  # poly: overlap means a chord, no legato/slide
@@ -253,27 +312,136 @@ class QuillBridge(
             finally:
                 self._running = False
         with self._key_lock:
-            for timer in self._pending_strums.values():
+            for timer, _, _ in self._pending_strums.values():
                 timer.cancel()
             self._pending_strums.clear()
 
     # ---- Performance (called from JS / MIDI) ----
+    def performance_status(self):
+        """Rolling trained-key costs and the engine's cumulative short-buffer counter."""
+        return self._key_meter.snapshot(self.engine.short_loops)
+
+    def _record_input(self, kind, key, value):
+        rec = getattr(self.engine, "recording", None)
+        if rec is not None:
+            stamp = _arrival.stamp if getattr(_arrival, "owner", None) is self else time.perf_counter()
+            rec.events.append((stamp, kind, int(key), float(value)))
+
     def note_on(self, midi, vel=100, art="auto", prev=-1):
         """art="auto" (live playing) classifies the note with gesture.py rules; an explicit art (piano-roll playback) is used as given.
         Returns the articulation, which the UI shows on its label."""
         midi = int(midi)
         with self._key_lock:
+            self._record_input("on", midi, vel)
             self._cancel_strum(midi)
-            return self._press_key(midi, int(vel), art, int(prev))
+            if self._key_pipeline is None:
+                return self._press_key(midi, int(vel), art, int(prev))
+            held, onsets = self._held.copy(), self._onsets.copy()
+            history = getattr(self._live_player, "key_history", None)
+            try:
+                return self._press_key(midi, int(vel), art, int(prev))
+            except Exception:
+                self._held, self._onsets = held, onsets
+                if self._live_player is not None:
+                    self._live_player.key_history = history
+                raise
+
+    def _begin_timbre(self, selection):
+        """Order both Instant and model loads by the original click, not thread start."""
+        with self._state_lock:
+            if selection is not None:
+                if selection <= self._page_selection:
+                    return None
+                self._page_selection = selection
+            self._timbre_request += 1
+            return self._timbre_request
+
+    def load_trained_timbre(self, instrument, resonance=True, expressive_detail=True, noise_mode="balanced", coupled=True, register=True, dynamic=True, acoustic=True, span=True, continuous=True, contrast=True, selection=None):
+        """Load the original checkpoint once. Slow requests never replace a newer selection."""
+        from desktop.trained_keys import TrainedKeys
+
+        ticket = self._begin_timbre(selection)
+        if ticket is None:
+            return {"ok": False, "msg": "Another timbre was selected"}
+        try:
+            model = TrainedKeys(instrument, self.engine.sr, resonance=resonance,
+                                noise_mode=noise_mode if expressive_detail else "original", coupled=coupled, register=register, dynamic=dynamic, acoustic=acoustic, span=span, continuous=continuous, contrast=contrast)
+            model.expressive_detail = bool(expressive_detail and resonance and model.detail)
+        except Exception as exc:
+            return {"ok": False, "msg": f"Could not load DDSP: {str(exc)[:120]}"}
+        with self._state_lock:
+            if ticket != self._timbre_request:
+                return {"ok": False, "msg": "Another timbre was selected"}
+            if self._protect_timbre:
+                try:
+                    model.calibrate_excitation()
+                except Exception as exc:
+                    return {"ok": False, "msg": f"DDSP calibration failed: {str(exc)[:120]}"}
+            model.modal_enabled = self._modal_response
+            self._trained = model
+        return {"ok": True, "trained": True, "capture_spectrum": getattr(model,"capture_spectrum",None) is not None, "matched": model.match, "native": getattr(model, "native", ""), "name": instrument, "disp": instrument.split(":")[-1]}
 
     def _press_key(self, midi, vel, art, prev):
-        if art == "auto":
+        automatic = art == "auto"
+        if automatic:
             art, frm = self._classify(midi)
             if prev < 0:
                 prev = frm  # slide/legato starts from the held note
             if midi in self._held:
                 self._held.remove(midi)
             self._held.append(midi)
+        trained = getattr(self, "_trained", None)
+        if trained is not None:
+            from desktop.performance import play_key, recorded_art
+
+            started_ns = perf_counter_ns()
+            now = _gesture_time(self)
+            plan = None
+            recorded = getattr(self._key_pipeline, "use_recorded_techniques", True)
+            labeled = recorded and getattr(self, "_technique_mode", "").startswith("label_")
+            if labeled:
+                from desktop.labels import choose_label
+                request = None if automatic else {
+                    "vibrato": "vibrato", "slide": "slide", "legato": "legato",
+                }.get(art, "plain")
+                plan = choose_label(self, midi, vel, prev, art, now, request)
+            elif recorded and automatic and getattr(self, "_technique_mode", "off") in ("interpret", "perform", "inflect"):
+                from desktop.technique_policy import interpret
+                plan = interpret(self, midi, prev, art, now)
+            if plan is not None:
+                decision, _, source = plan
+                if source >= 0 and (prev >= 0 or decision.join is not None or decision.slide is not None):
+                    prev = source
+                    art = "slide" if decision.slide is not None else "legato"
+                elif labeled and source < 0:
+                    art = "pluck"
+                elif art == "slide":
+                    art = "legato"
+                # Let the independent technique path supply measured vibrato once.
+                label = 2 if decision.slide is not None else 0
+            else:
+                if recorded and automatic:
+                    art = recorded_art(self, art, midi, prev, now)
+                label = self._live_art_label(art, prev)
+            note = play_key(self, trained, midi, vel, art, prev, label, now,
+                            getattr(self, "_live_ready", False), plan=plan)
+            if plan is not None and decision.wave is not None and label != 2:
+                label = 1
+            # In Solo a detached reattack still retires the previous voice.
+            joined = prev >= 0 and (art in ("slide", "legato") or (labeled and plan is not None))
+            ev = Event("ctl_legato" if joined else "ctl", midi, vel, note, prev if joined else -1)
+            recorded_articulation = "vibrato" if label == 1 else art
+            spread = getattr(getattr(self.engine, "shape", None), "spread", 0.)
+            if automatic and art == "strum" and spread and len(self._onsets) >= 2:
+                # No look-ahead: only stagger notes after a cluster is recognized.
+                due = self._onsets[0] + (len(self._onsets)-1)*.078*spread
+                self._later(due - time.perf_counter(), ev, recorded_articulation)
+            else:
+                self._q.put(ev, recorded_articulation)
+            self._key_meter.queued(started_ns, note, self.engine.sr)
+            if labeled and plan is not None and label == 1 and decision.manual:
+                return "vibrato"
+            return art
         if getattr(self, "_live_behavior", None) and getattr(self, "_live_ready", False):
             return self._note_on_live(midi, vel, art, prev)
         if art == "slide" and prev >= 0:
@@ -281,7 +449,8 @@ class QuillBridge(
         elif art == "legato" and prev >= 0:
             self._q.put(Event("legato", midi, vel, self._gi.legato_dur, prev))
         elif art == "strum" and len(self._onsets) >= 2:
-            self._later(self._strum_delay(), Event("on", midi, vel, 0.0, -1))
+            from ui.studio_instant import StrumOn
+            self._later(self._strum_delay(), StrumOn("on", midi, vel, 0.0, -1))
         else:
             self._q.put(Event("on", midi, vel, 0.0, -1))  # pluck: normal attack
         return art
@@ -290,7 +459,10 @@ class QuillBridge(
         """Live attack in behavior mode: retrieve a trajectory and send a ctl / ctl_legato event. Falls back to the rule path on failure."""
         label = self._live_art_label(art, prev)
         try:
+            from ui.studio_instant import live_curve
+
             ctl = self._live_ctl(midi, vel, art, prev, label=label)
+            ctl = live_curve(ctl, midi, self.params)
         except Exception as e:  # a retrieval error must not silence live playing
             print(f"[bridge] live behavior fallback: {str(e)[:80]}")
             self._q.put(Event("on", midi, vel, 0.0, -1))
@@ -318,10 +490,25 @@ class QuillBridge(
     def note_off(self, midi):
         m = int(midi)
         with self._key_lock:
-            self._cancel_strum(m)
+            self._record_input("off", m, 0)
+            pending = self._pending_strums.get(m)
+            if pending and pending[1].kind == "off":
+                return True
+            missed = self._cancel_strum(m)
             if m in self._held:
                 self._held.remove(m)
-            self._q.put(Event("off", m, 0, 0.0, -1))
+            release = Event("off", m, 0, 0.0, -1)
+            if missed:
+                # A short chord ended before this string sounded. Play it now
+                # and leave a brief attack before releasing it. A same-key
+                # re-press flushes the pending release under the same lock.
+                ev, label = missed
+                self._q.put(ev, label)
+                self._later(.045, release)
+            else:
+                self._q.put(release)
+            if self._expressive_keys and self._live_player is not None:
+                self._live_player.release(m, _gesture_time(self))
             t_on = getattr(self, "_live_on_t", {}).pop(m, None)
             if t_on is not None:
                 d = time.perf_counter() - t_on
@@ -330,9 +517,14 @@ class QuillBridge(
         return True
 
     # ---- Piano-roll playback: sample-accurate engine scheduling on the click's clock ----
-    def play_notes(self, notes, bpm=120.0, metro=False, bpb=4):
+    def play_notes(self, notes, bpm=120.0, metro=False, bpb=4, take=None):
         """Write the whole phrase into engine._sched (absolute sample times, consumed per block by the audio callback).
         notes: [{midi,start(seconds),len,vel,art}]. With metro=True the click starts on the same sample as the first note."""
+        with self._plan_lock:
+            take = self._plan_take + 1 if take is None else int(take)
+            if take <= self._plan_take:
+                return False
+            self._plan_take = take
         eng = self.engine
         sr = eng.sr
         base = int(getattr(eng, "_stream_samples", 0)) + int(0.05 * sr)  # 50 ms start-up margin
@@ -341,27 +533,48 @@ class QuillBridge(
             plan.append((base + int(t * sr), Event(kind, m, v, value, note2)))
             midis.add(m)
         plan.sort(key=lambda x: x[0])
-        self._play_midis = midis
-        eng._sched_i = 0  # reset before swapping the plan so the old plan's remaining events are skipped
-        eng._sched = plan
-        if metro:
-            eng.set_click(float(bpm), accent=int(bpb), start=base)
+        with self._plan_lock:
+            if take != self._plan_take:
+                return False
+            self._clear_plan()
+            self._play_midis = midis
+            eng._sched_i = 0
+            eng._sched = plan
+            if take >= self._click_take:
+                self._click_take = take
+                if metro:
+                    eng.set_click(float(bpm), accent=int(bpb), start=base)
+                else:
+                    eng.set_click(None)
         return True
 
-    def stop_playback(self):
-        """Cancel pending events, release all scheduled notes and turn off the click."""
-        eng = self.engine
-        eng._sched = []
-        eng.set_click(None)
+    def stop_playback(self, take=None):
+        """Cancel pending events and renders, release all scheduled notes and turn off the click."""
+        from .playback import playback
+
+        with self._plan_lock:
+            number = max(self._click_take, self._plan_take) + 1 if take is None else int(take)
+            if number >= self._plan_take:
+                self._plan_take = number
+                self._clear_plan()
+            if number >= self._click_take:
+                self._click_take = number
+                self.engine.set_click(None)
+        playback.stop(take)
+        return True
+
+    def _clear_plan(self):
+        self.engine._sched = []
         for m in getattr(self, "_play_midis", set()):
             self._q.put(Event("off", int(m), 0, 0.0, -1))
-        import sounddevice as sd
+        self._play_midis = set()
 
-        try:
-            sd.stop()  # also stop neural render playback
-        except Exception:
-            pass
-        return True
+    def set_roll_click(self, bpm, bpb, take):
+        with self._plan_lock:
+            if take < self._click_take:
+                return False
+            self._click_take = take
+            return self.click_on(bpm, bpb) if bpm is not None else self.click_off()
 
     def vibrato(self, depth01):
         # CC1 and the knob control held-note depth and determine the next note's articulation.
@@ -370,6 +583,243 @@ class QuillBridge(
         return True
 
     # ---- Live playing with a behavior library ----
+    def set_technique_mode(self, mode):
+        from desktop.techniques import MODES
+        if mode not in MODES:
+            return {"ok": False, "mode": self._technique_mode}
+        if mode in ("label_chain", "label_context", "label_evolution", "label_factor61", "label_intent60", "label_grace60", "label_shape59", "label_course", "label_residual", "label_residual_context", "label_stable", "label_contour56"):
+            # Resolve the previously lazy first-key dependencies before playing.
+            from desktop import identity, key_detail, receiver  # noqa: F401
+        with self._key_lock:
+            if mode != self._technique_mode and self._live_player is not None:
+                self._live_player.reset()
+            if mode != self._technique_mode:
+                self._key_label = "auto"
+            self._technique_mode = mode
+            return {"ok": True, "mode": mode}
+
+    def _reset_sequence_motion(self):
+        for name in ("choice69", "sequence70"):
+            policy = getattr(self._live_player, name, None)
+            if policy is not None:
+                policy.reset()
+
+    def set_context_response(self, enabled):
+        with self._key_lock:
+            self._context_response = bool(enabled)
+            return {"ok": True, "enabled": self._context_response}
+    def set_breath_response(self, enabled):
+        with self._key_lock:
+            self._breath_response = bool(enabled)
+            return {"ok": True, "enabled": self._breath_response}
+    def set_target_response(self, enabled):
+        with self._key_lock:
+            self._target_response = bool(enabled)
+            return {"ok": True, "enabled": self._target_response}
+
+    def set_position_response(self, enabled):
+        with self._key_lock:
+            self._position_response = bool(enabled)
+            return {"ok": True, "enabled": self._position_response}
+    def set_structure_response(self, enabled):
+        with self._key_lock:
+            self._structure_response = bool(enabled)
+            return {"ok": True, "enabled": self._structure_response}
+    def set_trajectory86(self, enabled):
+        with self._key_lock:
+            self._trajectory86 = bool(enabled)
+            return {"ok": True, "enabled": self._trajectory86}
+
+    def set_evidence87(self, enabled):
+        with self._key_lock:
+            self._evidence87 = bool(enabled)
+            return {"ok": True, "enabled": self._evidence87}
+
+    def set_sequence88(self, enabled):
+        with self._key_lock:
+            self._sequence88 = bool(enabled)
+            return {"ok": True, "enabled": self._sequence88}
+
+    def set_phrase85(self, enabled):
+        with self._key_lock:
+            self._phrase85 = bool(enabled)
+            return {"ok": True, "enabled": self._phrase85}
+
+    def set_touch84(self, enabled):
+        with self._key_lock:
+            self._touch84 = bool(enabled)
+            return {"ok": True, "enabled": self._touch84}
+
+    def set_profile83(self, enabled):
+        with self._key_lock:
+            self._profile83 = bool(enabled)
+            return {"ok": True, "enabled": self._profile83}
+
+    def set_decision82(self, enabled):
+        with self._key_lock:
+            self._decision82 = bool(enabled)
+            return {"ok": True, "enabled": self._decision82}
+
+    def set_technique81(self, enabled):
+        with self._key_lock:
+            self._technique81 = bool(enabled)
+            return {"ok": True, "enabled": self._technique81}
+
+    def set_flow_response(self, enabled):
+        with self._key_lock:
+            self._flow_response = bool(enabled)
+            return {"ok": True, "enabled": self._flow_response}
+
+    def set_support_response(self, enabled):
+        with self._key_lock:
+            self._support_response = bool(enabled)
+            return {"ok": True, "enabled": self._support_response}
+
+    def set_modal_response(self, enabled):
+        with self._state_lock:
+            self._modal_response = bool(enabled)
+            if self._trained is not None:
+                self._trained.modal_enabled = self._modal_response
+            return {"ok": True, "enabled": self._modal_response}
+
+    def set_nonlinear_response(self, enabled):
+        with self._key_lock:
+            if self._nonlinear_response != bool(enabled):
+                self._reset_sequence_motion()
+            self._nonlinear_response = bool(enabled)
+            return {"ok": True, "enabled": self._nonlinear_response}
+
+
+
+    def set_response_control(self, enabled):
+        with self._key_lock:
+            if self._response_control != bool(enabled):
+                self._reset_sequence_motion()
+            self._response_control = bool(enabled)
+            return {"ok": True, "enabled": self._response_control}
+
+
+    def set_sequence_motion(self, enabled):
+        with self._key_lock:
+            if self._sequence_motion != bool(enabled):
+                self._reset_sequence_motion()
+            self._sequence_motion = bool(enabled)
+            return {"ok": True, "enabled": self._sequence_motion}
+
+    def set_action_choice(self, enabled):
+        with self._key_lock:
+            if self._action_choice != bool(enabled):
+                self._reset_sequence_motion()
+            self._action_choice = bool(enabled)
+            return {"ok": True, "enabled": self._action_choice}
+
+    def set_energy_motion(self, enabled):
+        with self._key_lock:
+            if self._energy_motion != bool(enabled):
+                self._reset_sequence_motion()
+            self._energy_motion = bool(enabled)
+            return {"ok": True, "enabled": self._energy_motion}
+
+    def set_motion_paths(self, enabled):
+        with self._key_lock:
+            if self._motion_paths != bool(enabled) and self._live_player is not None:
+                self._live_player.action_credit = None
+            self._motion_paths = bool(enabled)
+            return {"ok": True, "enabled": self._motion_paths}
+
+
+    def set_resonant_actions(self, enabled):
+        with self._key_lock:
+            if self._resonant_actions != bool(enabled) and self._live_player is not None:
+                self._live_player.action_credit = None
+            self._resonant_actions = bool(enabled)
+            return {"ok": True, "enabled": self._resonant_actions}
+
+    def set_held_actions(self, enabled):
+        with self._key_lock:
+            if self._held_actions != bool(enabled) and self._live_player is not None:
+                self._live_player.action_credit = None
+            self._held_actions = bool(enabled)
+            return {"ok": True, "enabled": self._held_actions}
+
+    def set_portable_behavior(self, enabled):
+        with self._key_lock:
+            self._portable_behavior = bool(enabled)
+            return {"ok": True, "enabled": self._portable_behavior}
+
+    def set_capture_response(self, enabled):
+        with self._key_lock:
+            self._capture_response = bool(enabled)
+            return {"ok": True, "enabled": self._capture_response}
+
+    def set_timbre_protection(self, enabled):
+        """Subsequent DDSP key-downs take a snapshot of this setting."""
+        with self._state_lock:
+            if enabled and self._trained is not None:
+                try:
+                    self._trained.calibrate_excitation()
+                except Exception as exc:
+                    return {"ok": False, "msg": f"DDSP calibration failed: {str(exc)[:120]}"}
+            self._protect_timbre = bool(enabled)
+            return {"ok": True, "enabled": self._protect_timbre}
+
+    def set_articulation(self, enabled):
+        """Opt in without changing the receiver or the underlying asset."""
+        with self._key_lock:
+            self._articulation = bool(enabled)
+            if self._live_player is not None:
+                self._live_player.reset()
+            return {"ok": True, "enabled": self._articulation}
+
+    def set_receiver_response(self, enabled, habits=False):
+        """Adapt the selected gesture to the receiving DDSP voice."""
+        with self._key_lock:
+            self._receiver_response = bool(enabled)
+            self._habits = self._receiver_response and bool(habits)
+            if self._live_player is not None:
+                self._live_player.reset()
+            return {"ok": True, "enabled": self._receiver_response, "habits": self._habits}
+
+    def set_player_response(self, enabled):
+        """Use a capture-specific response on top of phrase memory."""
+        with self._key_lock:
+            self._player_response = bool(enabled)
+            if self._live_player is not None:
+                self._live_player.reset()
+            return {"ok": True, "enabled": self._player_response}
+
+    def set_phrase_memory(self, enabled):
+        """A preference. The loaded capture determines availability."""
+        with self._key_lock:
+            self._phrase_memory = bool(enabled)
+            if self._live_player is not None:
+                self._live_player.reset()
+            return {"ok": True, "enabled": self._phrase_memory}
+
+    def set_learned_behavior(self, enabled):
+        """Only active for Solo + expressive Follow take + detailed Native voices."""
+        with self._key_lock:
+            self._learned_behavior = bool(enabled)
+            if self._live_player is not None:
+                self._live_player.reset()
+        return {"ok": True, "enabled": self._learned_behavior}
+
+    def set_follow_take(self, enabled):
+        """Enabling again restarts the phrase on the next key."""
+        with self._key_lock:
+            self._follow_take = bool(enabled)
+            if self._live_player is not None:
+                self._live_player.reset()
+            return {"ok": True, "enabled": self._follow_take}
+
+    def set_expressive_keys(self, enabled):
+        """Change the next live note only. No transport or piano-roll changes."""
+        with self._key_lock:
+            self._expressive_keys = bool(enabled)
+            if self._live_player is not None:
+                self._live_player.reset()
+        return {"ok": True, "enabled": self._expressive_keys, "available": self._live_player is not None}
+
     def set_live_behavior(self, name=None, wait=False):
         """Drive live playing from a behavior library. A key press retrieves a trajectory by (pitch, previous note, label)
         and its control stream drives the Voice. The duration is unknown at key down, so it follows recent note lengths
@@ -378,14 +828,20 @@ class QuillBridge(
         Loading and warm-up (about 3 s the first time: imports, checkpoint, JIT) run on a background thread and key
         presses use the rule path until ready. Poll `live_behavior_status()`, or pass wait=True to block (for tests)."""
         name = str(name or "").strip()
-        self._live_ready = False
-        self._live_error = None
+        with self._key_lock:
+            self._live_generation += 1
+            generation = self._live_generation
+            self._live_ready = False
+            self._live_error = None
+            self._live_player = None
+            self._roll_template = None
+            self._live_behavior = name or None
         if not name:
-            self._live_behavior = None
             return {"ok": True, "name": None, "ready": True}
-        self._live_behavior = name
 
         def _warm():
+            import copy
+
             import numpy as np
 
             try:
@@ -394,16 +850,38 @@ class QuillBridge(
                     nn = nn.clone()  # keep last_idx separate from offline rendering (MIDI thread vs UI thread)
                 feats = getattr(nn, "features", None)
                 med = float(np.median(feats[:, 1])) if feats is not None and len(feats) else 0.5
-                self._live_src = (nn, env)
-                self._live_dur = min(2.0, max(0.25, med))  # duration prior: library median, then an EMA of played notes
-                self._live_on_t = {}
-                self._live_ctl(60, 100, "pluck", -1)  # warm-up: imports and JIT for retrieval and filtering
-                self._live_ctl(62, 100, "legato", 60)
-                with self._state_lock:
-                    if self._live_behavior == name:  # still the selected library
-                        self._live_ready = True
+                # Build on a private copy. Slow loads must never overwrite a newer selection.
+                staging = copy.copy(self)
+                staging._live_src = (nn, env)
+                staging._live_behavior = name
+                staging._live_dur = min(2.0, max(0.25, med))
+                staging._expressive_keys = False
+                staging._live_ctl(60, 100, "pluck", -1)
+                staging._live_ctl(62, 100, "legato", 60)
+                player = None
+                if hasattr(nn, "_pool_and_dist") and nn.trajectories.shape[1] >= 4:
+                    from desktop.live_behavior import LiveBehavior
+
+                    player = LiveBehavior(nn, env, name)
+                    player.controls(60, 100, "pluck", -1, 0, 1.0, 0.0)
+                    player.controls(62, 90, "legato", 60, 1, 1.0, 0.3)
+                    player.reset()
+                # Capture a clean graph before publishing this generation. A roll
+                # can then fork outside the live lock, even during a held key.
+                template = player.fork() if player is not None else None
+                with self._key_lock:
+                    if self._live_generation != generation:
+                        return
+                    self._live_src = staging._live_src
+                    self._live_dur = staging._live_dur
+                    self._live_on_t = {}
+                    self._roll_template = template
+                    self._live_player = player
+                    self._live_ready = True
             except Exception as e:
-                with self._state_lock:
+                with self._key_lock:
+                    if self._live_generation != generation:
+                        return
                     self._live_error = f"behavior {name!r} unusable: {str(e)[:60]}"
                     if self._live_behavior == name:
                         self._live_behavior = None
@@ -412,13 +890,24 @@ class QuillBridge(
         t.start()
         if wait:
             t.join()
+            if generation != self._live_generation:
+                return {"ok": False, "msg": "Another behavior was selected"}
             if self._live_error:
                 return {"ok": False, "msg": self._live_error}
             return {"ok": True, "name": name, "ready": True, "dur_prior": round(self._live_dur, 3)}
         return {"ok": True, "name": name, "ready": False}
 
     def live_behavior_status(self):
+        phrase = getattr(self._live_player, "phrase", None)
         return {
+            "phrase_notes": len(phrase.order) if phrase is not None else 0,
+            "techniques": getattr(getattr(self._live_player, "techniques", None), "summary", {}),
+            "articulation_ready": getattr(self._live_player, "interpretation", None) is not None,
+            "habits_ready": getattr(self._live_player, "habits", None) is not None,
+            "response_ready": getattr(self._live_player, "response", None) is not None,
+            "memory_ready": getattr(self._live_player, "memory", None) is not None,
+            "learned_rows": len(model.rows) if (model := getattr(self._live_player, "model", None)) is not None else 0,
+            "expressive": self._expressive_keys and self._live_player is not None,
             "name": getattr(self, "_live_behavior", None),
             "ready": bool(getattr(self, "_live_ready", False)),
             "error": getattr(self, "_live_error", None),
@@ -432,13 +921,13 @@ class QuillBridge(
         from neural.neural_take import UI_FIXED_PITCH_BEHAVIORS
 
         if getattr(self, "_live_behavior", None) in UI_FIXED_PITCH_BEHAVIORS:
-            return 0  # a glass cannot vibrato (see UI_FIXED_PITCH_BEHAVIORS)
+            return 0  # Skip automatic vibrato labels for sources marked as fixed pitch.
         depth = getattr(self, "_live_vib", None)
         if depth is None:
             depth = float(self.params.get("vibdepth", 0.0))
         return 1 if depth > 0.15 else 0
 
-    def _live_ctl(self, midi, vel, art, prev, *, label=None):
+    def _live_ctl(self, midi, vel, art, prev, *, label=None, now=None):
         """Build Voice.drive arguments, including a sustain cycle for the vibrato tail.
         With a previous note (legato/slide), retrieve a two-note phrase and keep the second note's frames, so retrieval
         sees a note change inside a phrase. Otherwise retrieve a single note (phrase-start attack)."""
@@ -452,6 +941,26 @@ class QuillBridge(
         # and long notes get enough trajectory. A stable final vibrato cycle can loop until key release.
         dur = max(0.8, float(self._live_dur))
         art_i = self._live_art_label(art, prev) if label is None else label
+        if self._expressive_keys and self._live_player is not None:
+            ctl = self._live_player.controls(
+                midi, vel, art, prev, art_i, float(getattr(self, "_live_gain", 1.0)),
+                time.perf_counter() if now is None else now,
+                sequential=getattr(self, "_voice_mode", "solo") != "poly" and art != "strum",
+                follow_take=self._follow_take,
+            )
+            if (self._follow_take and art_i == 1 and prev < 0 and art in ("pluck", "vibrato")
+                    and getattr(self, "_voice_mode", "solo") != "poly"):
+                player = self._live_player
+                phrase = getattr(player, "phrase", None)
+                if (phrase is not None and len(phrase.order) and player.row == phrase.order[0]
+                        and player.bank.features[player.row, 6] == 1):
+                    from ui.studio_ddsp import center_pickup
+                    # Only the captured motion uses the same frame clock as
+                    # this key. A retrieved, retimed note has no safe reference.
+                    motion = getattr(player, "motion", {}).get(player.row)
+                    if motion is not None:
+                        return center_pickup(ctl, midi, reference=motion[0])
+            return ctl
         score = []
         if prev >= 0 and art in ("slide", "legato"):
             score.append({"midi": int(prev), "dur": 0.2, "art": 0})
@@ -495,9 +1004,18 @@ class QuillBridge(
         return np.ascontiguousarray(f0), loud_to_amp(loud), float(FPS)
 
     # ---- Knobs (called from JS) ----
+    def set_output(self, values):
+        from ui.bridge_session import clean_session
+        from ui.sound_controls import settings
+
+        safe = clean_session({"output": values}).get("output", {})
+        self.engine.shape = settings(safe)
+        self.engine.monitor_gain = safe.get("monitor", 1.)
+        return True
+
     def set_param(self, name, value):
         """Apply a knob to the engine in real time.
-        master/noise/vibrate/vibdepth/brightness/artint set scalars that take effect immediately.
+        Offline spectral renders defer updates to the shared brightness and articulation controls.
         strum/gsens change the gesture interpreter's durations. pick reshapes the attack grain, so it triggers a debounced rebuild."""
         from synth.voice import set_articulation_intensity, set_tone_tilt
 
@@ -517,9 +1035,9 @@ class QuillBridge(
             # Update held notes as well as the label used for subsequent attacks.
             self._q.put(Event("vibrato", -1, 0, v, -1))
         elif name == "brightness":
-            set_tone_tilt((v - 0.5) * 12.0)  # ±6 dB/oct, matches the UI label
+            _spectral_controls.update(set_tone_tilt, (v - 0.5) * 12.0)  # ±6 dB/oct, matches the UI label
         elif name == "artint":
-            set_articulation_intensity(v * 2.0)  # knob 0.5 gives the default intensity, 1.0 doubles friction and dips
+            _spectral_controls.update(set_articulation_intensity, v * 2.0)  # knob 0.5 gives the default intensity, 1.0 doubles friction and dips
             # With a behavior library the same knob is the trajectory strength (traj_gain) for the keys and the piano
             # roll: 0.5 plays the library as recorded, 1.0 doubles its pitch and loudness movement, 0.15 and below
             # leaves 30% of it. Same range as the web panel's INTENSITY (0.3 to 2.0).
@@ -527,21 +1045,32 @@ class QuillBridge(
         elif name == "strum":
             self._gi.strum_spread = (8.0 + v * 70.0) / 1000.0  # string-to-string offset 8 to 78 ms (same formula as the UI)
         elif name == "gsens":
-            glide = (20.0 + v * 80.0) / 1000.0  # legato glide 20 to 100 ms (same formula as the UI)
+            glide = (20.0 + v * 80.0) / 1000.0  # Map glide to 20–100 ms before scaling slide duration.
             self._gi.legato_dur = glide
-            self._gi.slide_dur = glide * 2.2  # keep the default 130/60 ratio
+            self._gi.slide_dur = glide * 2.2  # Approximate the original 130 ms slide to 60 ms glide ratio.
             self._gi.slide_dur_min = glide * 0.9
         elif name == "pick":
+            from ui.studio_instant import configure_pick
+
+            configure_pick(eng, v)
             self._rebuild_instrument_later()
         return True
 
-    def _swap_instrument(self, inst, snap):
+    def _swap_instrument(self, inst, snap, *, ticket=None, noise=None, centroid=None):
         """Put a newly loaded or captured timbre into the engine and record its snapshot, as one step. A debounced
         rebuild that started from the previous snapshot then finds a newer generation and does not overwrite it."""
         with self._state_lock:
+            if ticket is not None and ticket != self._timbre_request:
+                return False
+            if noise is not None:
+                self.params["noise"] = noise
+                self._last_centroid = centroid
+            self._timbre_request += 1
+            self._trained = None
             self._inst_gen += 1
             self._last_snap = snap
             self.engine.set_instrument(inst)
+            return True
 
     def _rebuild_instrument(self):
         """Rebuild the instrument from the current snapshot and pick/noise knobs, then hot swap (the attack grain is shaped at build time).
@@ -579,9 +1108,15 @@ class QuillBridge(
         t.start()
 
     def _cancel_strum(self, midi):
-        timer = self._pending_strums.pop(midi, None)
-        if timer is not None:
+        pending = self._pending_strums.pop(midi, None)
+        if pending is not None:
+            timer, event, label = pending
             timer.cancel()
+            if event.kind == "off":
+                self._q.put(event)
+            else:
+                return event, label
+        return None
 
     def _later(self, delay_s, ev, record_art=None):
         """Post an engine event after a delay (strum stagger; Timer jitter of about 1 ms is far below the string offsets)."""
@@ -590,12 +1125,12 @@ class QuillBridge(
             return
         def fire():
             with self._key_lock:
-                if self._pending_strums.get(ev.note) is t:
+                pending = self._pending_strums.get(ev.note)
+                if pending and pending[0] is t:
                     del self._pending_strums[ev.note]
                     self._q.put(ev, record_art)
 
         t = threading.Timer(delay_s, fire)
-        self._pending_strums[ev.note] = t
+        self._pending_strums[ev.note] = (t, ev, record_art)
         t.daemon = True
         t.start()
-

@@ -78,6 +78,10 @@ def test_rejects_unknown(client):
 
 
 def test_synth_params_change_take_identity(client):
+    from neural.neural_take import CKPT_DIR
+
+    if not (CKPT_DIR / "vibrato_model.pt").is_file():
+        pytest.skip("Optional vibrato model missing")
     a = _render(client, timbre="violin", synth_params={"vibmodel": 0}).json()["take_id"]
     b = _render(client, timbre="violin", synth_params={"vibmodel": 1, "randomness": 0.5}).json()["take_id"]
     assert a != b

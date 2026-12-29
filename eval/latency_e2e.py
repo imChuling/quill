@@ -36,8 +36,9 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from eval.metrics import measure_render_compute_ms  # noqa: E402
-from eval.stage3_accept import _load_instrument  # noqa: E402
 from runtime.engine import Engine, Event  # noqa: E402
+from snapshot import load_snapshot  # noqa: E402
+from synth.instrument import build_instrument  # noqa: E402
 
 try:
     from quill_config import CFG
@@ -46,6 +47,17 @@ except Exception:  # pragma: no cover
 
 ROOT = Path(__file__).resolve().parents[1]
 THRESH = 10 ** (-60 / 20)
+
+
+def _load_instrument(name):
+    """A spectral snapshot from assets/snapshots/<name>.npz as a playable instrument (synth_pad ships with the repo)."""
+    p = ROOT / "assets" / "snapshots" / f"{name}.npz"
+    if not p.exists():
+        raise FileNotFoundError(
+            f"no snapshot {p}; pass --snapshot with a file in assets/snapshots/"
+        )
+    nl = (CFG or {}).get("runtime", {}).get("noise_level", 0.5)
+    return build_instrument(load_snapshot(p), noise_level=nl), f"snapshot {p.name}"
 
 
 def _stats(x):

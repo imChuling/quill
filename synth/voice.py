@@ -128,6 +128,7 @@ class Voice:
         """Clear control-driven state; shared by note_on (a reused voice must not carry leftovers of the previous control stream) and runtime reset."""
         self._ctl_f0 = self._ctl_amp = self._ctl_tilt = self._ctl_nz = None
         self._ctl_loop = None
+        self._live_shape = None
         self._ctl_done = False
         self._ctl_s0 = 0
         self._ctl_xf_from = None
@@ -135,7 +136,7 @@ class Voice:
         self._ctl_xf_len = 0
 
     # ---- Control-driven: the same (f0, loudness) frame-stream interface as DDSP ----
-    def drive(self, f0_hz, amp, fps: float = 250.0, tilt_db=None, noise_mul=None, sustain_cycle=None):
+    def drive(self, f0_hz, amp, fps: float = 250.0, tilt_db=None, noise_mul=None, sustain_cycle=None, live_shape=None):
         """Enter control-driven mode: render_into then takes f0/loudness from these two frame streams (linear interpolation, clamped to the last frame).
 
         The read position counts from samples_since_on, so this must be called right after note_on. tilt_db (dB/oct) and
@@ -149,6 +150,7 @@ class Voice:
         self._ctl_tilt = None if tilt_db is None else np.ascontiguousarray(tilt_db, dtype=np.float64)
         self._ctl_nz = None if noise_mul is None else np.ascontiguousarray(noise_mul, dtype=np.float64)
         self._ctl_loop = sustain_cycle
+        self._live_shape = live_shape  # optional (new velocity, release scale, sustain span in frames)
         if sustain_cycle is not None:
             self._ctl_center = self._ctl_f0[-1] * 2.0 ** (-sustain_cycle[0] / 1200)
             self._ctl_peak_cents = max(1.0, float(np.max(np.abs(sustain_cycle))))
@@ -162,6 +164,13 @@ class Voice:
             # cut of several semitones within one block clicks; a 20 ms geometric transition keeps the slope continuous and is too short to hear as a slide.
             # The slow f0 that the formant mapping follows is not reset; the 120 ms smoothing walks it over. Resetting would jump harmonic gains.
             self._ctl_xf_from = float(self._ctl_last_amp)
+            if live_shape is not None:
+                # Crossfade *after* velocity scaling to avoid a step at key overlap.
+                velocity = max(1, min(127, live_shape[0])) / 127.
+                new_gain = velocity ** self._vel_exp
+                self._ctl_xf_from *= self.vel_loud / new_gain
+                self.vel_loud = new_gain
+                self._tilt = (velocity - self._vel_reference) * self._vel_tilt
             self._ctl_xf_f0 = float(self._ctl_last_f0)
             self._ctl_xf_len = max(1, int(0.02 * self.sr))
         else:
@@ -192,6 +201,8 @@ class Voice:
             fr = max(0.0, p - i)
             f0 = self._ctl_f0[i] * (1.0 - fr) + self._ctl_f0[i + 1] * fr
             amp = self._ctl_amp[i] * (1.0 - fr) + self._ctl_amp[i + 1] * fr
+        if self._live_shape and self._live_shape[2] and p >= last:
+            amp = self._ctl_aux(self._ctl_amp, s)
         if self._ctl_xf_from is not None and s_rel < self._ctl_xf_len:
             w = max(0.0, s_rel / self._ctl_xf_len)
             amp = self._ctl_xf_from * (1.0 - w) + amp * w
@@ -204,6 +215,10 @@ class Voice:
     def _ctl_aux(self, arr, s: int):
         p = (s - self._ctl_s0) * self._ctl_fps / self.sr
         last = len(arr) - 1
+        if p > last and self._live_shape and self._live_shape[2]:
+            # Reflect a portion of the held note, without replaying the attack.
+            span = self._live_shape[2]
+            p = last - span + abs((p-last) % (2*span) - span)
         if p >= last:
             return float(arr[last])
         i = int(p)
@@ -263,6 +278,9 @@ class Voice:
         # at velocity 100 with no velocity tilt, so its neutral point is velocity 100 (harder is brighter than the
         # sampled spectrum, softer darker); other instruments keep full velocity as the neutral point.
         v_ref = 100.0 / 127.0 if getattr(inst, "pitch_map_H", None) is not None else 1.0
+        self._vel_exp = float(vel_cfg["loud_exp"])
+        self._vel_reference = v_ref
+        self._vel_tilt = float(vel_cfg["tilt_db_oct"])
         self._tilt = -(v_ref - v) * float(vel_cfg["tilt_db_oct"])
         self._grain_scale = 0.6 + 0.6 * v  # velocity -> attack grain share, harder notes have a more prominent transient
         if getattr(inst, "atk_traj", None) is not None:
@@ -345,6 +363,11 @@ class Voice:
 
     def note_off(self):
         if self.active and self.stage != _DONE:
+            if self._live_shape and self.stage != _REL:
+                # Use the actual held time, even for a short first note after silence.
+                held = max(0, self.samples_since_on - self._ctl_s0)
+                tail = .022*self.sr + .55*held*self._live_shape[1]
+                self._rel_inc = max(self._rel_inc, 1.0/tail)
             if self._ctl_f0 is not None:
                 # in control-driven mode the envelope did not take part, so release must start from full scale, otherwise it first drops to the sustain value and ticks
                 self.env = 1.0

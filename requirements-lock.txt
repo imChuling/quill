@@ -1,8 +1,9 @@
 # Quill full environment lock (2026-10-29 · conda env mt · pip freeze)
-# Reproduce: conda create -n quill python=3.10 && pip install -r requirements.txt
+# Historical snapshot. Use desktop/packaging/runtime-lock.txt for the macOS app.
 # CI uses requirements-ci.txt (a subset + CPU torch)
 #
-# Includes direct dependencies and all transitive dependencies. For a slimmer environment, requirements.txt is authoritative.
+# For offline guitar experiments, requirements.txt pins different versions of
+# scikit-learn and transformers. Keep the two environments separate.
 
 
 Deprecated==1.3.1

@@ -41,9 +41,14 @@ assets/demos/*.pt
 assets/user_tones/
 
 # models, dataset slices and rendered audio
-/checkpoints/
-!checkpoints/MODEL_CARDS.md
-!checkpoints/eval/eval_results.json
+/checkpoints/*
+!/checkpoints/MODEL_CARDS.md
+!/checkpoints/eval/
+/checkpoints/eval/*
+!/checkpoints/eval/eval_results.json
+!/checkpoints/eval/labeler_validation.json
+!/checkpoints/eval/labeler_validation_vocalset.json
+!/checkpoints/eval/timbre_fidelity_cv.json
 data/
 !docs/report/data/
 tmp/
@@ -84,6 +89,8 @@ assets/demos/ab_*/
 
 # per-machine app state
 assets/session.json
+assets/session.json.bad-*
+assets/.session-*.json
 assets/takes/
 
 # retired web front end
@@ -92,5 +99,18 @@ legacy/companion/.env
 legacy/companion/node_modules/
 legacy/companion_dist/
 
-# behavior distillation weights (run metadata is tracked)
-/plan_d/checkpoints/*.pt
+# Local training runs
+/plan_d/checkpoints/
+
+# Locally assembled macOS releases
+/dist/
+
+# Local development and generated caches
+.venv/
+.ruff_cache/
+.env
+.venv-test/
+
+# Recordings, MIDI inputs and assets from the Python example
+/quill-work/
+assets/performances/
