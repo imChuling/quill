@@ -1,12 +1,16 @@
 # Quill
 
-Quill is a real-time MIDI instrument. It lets you play a new melody with the timbre of one recording and the phrasing of another.
+Quill is a real-time synthesizer that turns a solo recording into two reusable assets. **Timbre** captures the sound of the instrument. **Behavior** captures how the notes are played. Combine the timbre of one recording with the gestures of another, then play a new melody over MIDI.
 
-[Listen](https://imchuling.github.io/project-quill.html) · [Watch the demo](https://youtu.be/AvYoA9-lOm8) · [Desktop guide](desktop/README.md) · [Research](docs/research.md)
+[Listen to examples](https://imchuling.github.io/project-quill.html) · [Desktop guide](desktop/README.md) · [Research and reproduction](docs/research.md) · [ISMIR paper](https://ismir2026program.ismir.net/lbd_613.html#details)
+
+![Quill Studio with trumpet timbre, violin behavior and a nine-note phrase in the piano roll](docs/images/quill-studio.jpg)
+
+*Studio 1.1.5 with a local DDSP model and gesture library. The public version starts with Synth Pad and Your keys.*
 
 ## Run on macOS
 
-Use an Apple silicon Mac with macOS 15 or later and Python 3.10. Run these commands from the repository root.
+Use an Apple silicon Mac with macOS 15 or later and Python 3.10. Open Terminal in the cloned repository or the extracted source folder.
 
 ```bash
 python3.10 -m venv .venv
@@ -15,31 +19,26 @@ python -m pip install -r desktop/packaging/runtime-lock.txt
 python -m desktop
 ```
 
-Start with **Synth Pad** and **Your keys**. Click the on-screen keyboard or play a MIDI controller. The public checkout includes the Instant spectral engine. The [DDSP instruments used in the study](docs/research.md) require separate models and gesture libraries.
+Click the on-screen keyboard or play a MIDI controller. The **Instant** engine can capture and play your own instruments without training. The source package omits the [trained DDSP models](checkpoints/MODEL_CARDS.md) and study recordings.
 
 ## Try a swap
 
-1. Record a few solo notes with the **Capture** seal or load a WAV through **Open Capture**. Choose **Save both**. Wait for the recording to appear under both **Timbre** and **Behavior**.
-2. Repeat with a second solo recording. Choose the first timbre on the left and the second behavior on the right.
-3. Play a phrase or choose **Open MIDI**. Switch only **Behavior** to compare gestures on the same instrument. Click **Swap** to reverse the two recordings’ roles.
-
-Use **WAV** to save a new file for [Logic Pro or Ableton Live](desktop/README.md#logic-pro-and-ableton-live).
+1. **Capture two takes.** Record a few clear solo notes with the Capture button or import a WAV through **Open Capture**. Choose **Save both** and wait for the name to appear under both **Timbre** and **Behavior**. Repeat with a second recording.
+2. **Listen to one change.** Choose the first recording in both columns. Open a melody with **Open MIDI** and play it. Change only **Behavior** to the second recording. Listen for changes in the attack, the pitch of a held note and the way notes join.
+3. **Reverse the pairing.** Click **Swap** to hear the second instrument play with the first recording’s gestures. Choose **WAV** to export the result for [Logic Pro or Ableton Live](desktop/README.md#logic-pro-and-ableton-live).
 
 ## How it works
 
-Quill analyzes a single pitched melody to build two reusable assets without training.
+The spectral snapshot stores the attack, harmonics and residual noise. In parallel, [pYIN pitch tracking](tools/extract_style.py) and [note segmentation](desktop/capture_behavior.py) recover the timing and relative pitch, energy, brightness and noise of each note.
 
-- **Timbre** captures the attack, harmonic spectrum and residual noise.
-- **Behavior** stores each note’s duration, surrounding gaps and relative changes in pitch, energy, brightness and noise.
+Quill adapts these [trajectories](docs/behavior_library_format.md) to the new notes. A pitch bend stored in cents can follow a different melody. The [live player](desktop/live_behavior.py) estimates note duration as you play. The [piano roll](desktop/README.md#recording-and-playback) can use the written duration.
 
-The [live player](desktop/live_behavior.py) estimates duration from recent notes and extends the gesture as you hold a key. The [piano roll](desktop/README.md#recording-and-playback) can use written durations. Relative pitch curves let a gesture follow a new melody.
-
-[Signal path](desktop/README.md#signal-path) · [Gesture format](docs/behavior_library_format.md) · [Tests](docs/research.md#software-tests)
+[Signal path](desktop/README.md#signal-path) · [Tests](docs/research.md#software-tests)
 
 <details>
-<summary>Capture, inspect and swap in Python</summary>
+<summary>Python example</summary>
 
-Save the script in the repository root and run it in the desktop environment. Put the three input files in `quill-work/`, which Git ignores. Each render needs a new output filename.
+Save this script in the repository root. Put two monophonic WAVs and a MIDI file in `quill-work/` and run the script in the desktop environment. Use a fresh output path for each render.
 
 ```python
 from quill import ResearchSession
@@ -61,7 +60,7 @@ if __name__ == "__main__":
     main()
 ```
 
-Use `session.pairs()` to reopen saved pairs by name. Keep the main guard because the [Python API](quill/api.py) starts a local worker for the library and model cache.
+The [Python API](quill/api.py) starts a local worker, so keep the main guard. Use `session.pairs()` to reopen saved pairs by name.
 
 </details>
 
@@ -69,4 +68,4 @@ Use `session.pairs()` to reopen saved pairs by name. Keep the main guard because
 
 Chuling Li. *[Quill: Learning Timbre and Performance Behavior as Separate, Swappable Assets](https://ismir2026program.ismir.net/lbd_613.html#details).* ISMIR 2026 Late-Breaking Demo.
 
-[Citation file](CITATION.cff) · [v1.0 source](https://github.com/imChuling/quill/tree/v1.0) · [CC BY-NC 4.0](LICENSE)
+[Citation file](CITATION.cff) · [Study source](https://github.com/imChuling/quill/tree/f865b7ecc5f220fb2b1d7fb78c35bb790e6e0c3c) · [CC BY-NC 4.0](LICENSE)

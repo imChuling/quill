@@ -61,4 +61,3 @@ def test_old_sessions_unchanged():
     assert "profile83" not in clean_session({"profile83":"false"})
     assert "profile83" not in clean_session({})
     assert clean_session({"profile83":True})["profile83"]
-

@@ -46,6 +46,8 @@ def capture(root, source, name):
     bridge = QuillBridge()
     _checked(bridge.capture_from_file(source))
     saved = _checked(bridge.save_timbre(name))
+    # The desktop can play the timbre immediately. The API promises a pair,
+    # so wait for this job's behavior and verify its link before returning.
     deadline = time.monotonic() + 240
     while True:
         job = bridge.behavior_status(saved["behavior"]["id"])

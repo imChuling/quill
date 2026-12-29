@@ -88,4 +88,3 @@ def test_legacy_session():
     assert "player_response" not in clean_session({})
     assert "player_response" not in clean_session({"player_response": 1})
     assert clean_session({"player_response": True})["player_response"] is True
-

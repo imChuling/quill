@@ -82,4 +82,3 @@ def test_key_isolation_and_gain(monkeypatch,tmp_path):
     assert play() is out
     hook.key.reset(token)
     assert hook.key.get()==60
-

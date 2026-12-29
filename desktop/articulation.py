@@ -145,4 +145,3 @@ def request(model, cue, previous, scale, strength):
     depth = np.clip(levels[2] + relative, 0., 34.)
     return Target(u, float(depth), float(min(strength, 1.)), scale is not None,
                   float(levels[2]))
-

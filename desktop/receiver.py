@@ -211,4 +211,3 @@ def settle(audio, sr, fps, goal, profile):
             correction += change*ramp((t-profile.join)/.009)*(1-ramp((t-edge-.012)/.028))
     gain = np.exp2(np.interp(np.arange(len(audio))/sr,t,correction)/6.0206)
     return audio*gain.astype(audio.dtype)
-

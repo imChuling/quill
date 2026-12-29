@@ -77,4 +77,3 @@ def test_session_opt_in():
     assert 'receiver_response' not in clean_session({})
     assert 'receiver_response' not in clean_session({'receiver_response':'true'})
     assert clean_session({'receiver_response':True})['receiver_response']
-

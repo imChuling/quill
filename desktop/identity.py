@@ -71,4 +71,3 @@ def plan(length):
     import torch
 
     return torch.zeros((3, length), dtype=torch.float32)
-

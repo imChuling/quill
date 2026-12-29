@@ -74,6 +74,8 @@ def save_capture(bridge, name, train=False, base=None, match=False):
         while safe.casefold() in taken:
             i += 1
             safe = f"{stem}-{i}"
+        # Publish the playable snapshot first. An empty link prevents a legacy
+        # filename match while the new behavior is still being extracted.
         token = uuid.uuid4().hex
         meta = dict(snap.get("meta") or {})
         meta.update(disp=safe, centroid=centroid, capture_id=token, captured_behavior="")
@@ -100,6 +102,8 @@ def save_capture(bridge, name, train=False, base=None, match=False):
                 style = USER_STYLES_DIR / (result["name"] + ".npz")
                 digest = hashlib.sha256(style.read_bytes()).hexdigest()
                 with library_lock:
+                    # The token identifies this take even if a filename gets reused.
+                    # The digest identifies the exact library we are linking to it.
                     if load_snapshot(path)["meta"].get("capture_id") != token:
                         raise RuntimeError("Capture changed during extraction")
                     meta.update(captured_behavior=result["name"], behavior_sha256=digest)

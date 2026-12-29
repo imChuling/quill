@@ -99,4 +99,3 @@ class PlayerResponse:
         cost += .45 * (abs(self.local-expected) @ self.weights)
         return ((1-blend)*z + blend*expected,
                 residual*(1-blend) + blend*(m.z-self.local))
-

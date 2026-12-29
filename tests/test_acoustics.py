@@ -78,4 +78,3 @@ def test_keyboard_touch_transient_and_energy():
     torch.testing.assert_close(b*energy(hard),loud*energy(h))
     clarity.state.set((0,pitch*2))
     assert torch.equal(render()[1],h)
-

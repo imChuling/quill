@@ -64,4 +64,3 @@ def test_session_and_features():
     assert features(66-64,.5,2)==features(73-71,.5,2)
     assert features(2,.5,2)!=features(2,.5,-2)
     assert features(2,.5,2)!=features(2,.29,2)
-

@@ -14,7 +14,8 @@ from pathlib import Path
 
 SESSION_VERSION = 1
 
-# knob keys accepted in session["params"]; each value is clamped to [0, 1]
+# Only these controls belong in session["params"]. Their values use the
+# normalized dial position, independent of the units displayed by Studio.
 _KNOBS = ("brightness", "noise", "vibdepth", "vibrate", "master", "artint", "strum", "gsens", "pick")
 
 
@@ -202,8 +203,8 @@ class BridgeSessionMixin:
             fd, tmp = tempfile.mkstemp(prefix=".session-", suffix=".json", dir=path.parent)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, indent=1, allow_nan=False)
-            # Keep the stamp of our own file. Another instance could replace
-            # the destination immediately after our rename.
+            # Check for external edits before replacing the file. Remember the
+            # staged file's stamp so a later writer cannot be mistaken for us.
             stamp = self._stamp(Path(tmp))
             if self._stamp(path) != self._session_stamp:
                 self.session_error = "Session changed on disk. Save your work separately and reopen Quill."

@@ -25,6 +25,8 @@ class _SpectralControls:
     def update(self, setter, value):
         with self._lock:
             if self._active:
+                # A drag sends many positions. Apply only its final value when
+                # the active render releases the shared spectral controls.
                 self._pending[setter] = value
             else:
                 setter(value)

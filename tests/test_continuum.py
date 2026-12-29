@@ -97,4 +97,3 @@ def test_fractional_pitch_and_pressure_continuity():
     a=render(ac,model)
     ac.touch.set(115)
     torch.testing.assert_close(a,render(ac,model))
-

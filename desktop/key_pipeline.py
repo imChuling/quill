@@ -75,7 +75,8 @@ class Settings:
     depth: float = 0.0
     ready: bool = False
     streaming: bool = False
-    # Original ablation switches, ordered by study, 78 through 88.
+    # The saved controls are named analysis78 through analysis88. Keep their
+    # numeric order so an older session selects the same stages on reload.
     studies: tuple[str, ...] = ("on",) * 11
 
     def study(self, number: int) -> str:

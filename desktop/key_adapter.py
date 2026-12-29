@@ -25,10 +25,12 @@ def _settings(source):
         mode=getattr(source, "_technique_mode", "off"),
         gain=getattr(source, "_live_gain", 1.0),
         voice=getattr(source, "_voice_mode", "solo"),
+        # None means untouched. A wheel value of zero is a manual choice.
         wheel=getattr(source, "_live_vib", None),
         depth=getattr(source, "params", {}).get("vibdepth", 0.0),
         ready=getattr(source, "_live_ready", False),
         streaming=getattr(getattr(source, "engine", None), "_stream", None) is not None,
+        # Positions match Settings.study(number) and the saved session keys.
         studies=tuple(getattr(source, f"_analysis{i}", "on") for i in range(78, 89)),
     )
 

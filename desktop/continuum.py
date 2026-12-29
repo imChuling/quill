@@ -228,4 +228,3 @@ class Continuum:
             return x.norm(dim=-1,keepdim=True)/(x.sum(-1,keepdim=True)+1.e-8)
         ratio = (rms(h)+1.e-8)/(rms(changed)+1.e-8)
         return amp*ratio,changed,noise
-

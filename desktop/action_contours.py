@@ -147,4 +147,3 @@ def articulate(router, g, strength, prior):
     goal[:n] = np.clip(goal[:n] + gain, -48., 9.)
     g.linked.update(articulation_db=move.round(3).tolist(),
                     plateau=any(e.time == at for e in router.steps_only))
-
